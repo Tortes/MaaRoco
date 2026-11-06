@@ -642,10 +642,10 @@ index c32d227..a0f314c 100644
  // ============================================================================
 diff --git a/src-tauri/src/commands/maaroco.rs b/src-tauri/src/commands/maaroco.rs
 new file mode 100644
-index 0000000..9b72914
+index 0000000..0f7c30e
 --- /dev/null
 +++ b/src-tauri/src/commands/maaroco.rs
-@@ -0,0 +1,397 @@
+@@ -0,0 +1,471 @@
 +//! MaaRoco's Windows tasks use the desktop to launch, then a fresh game window.
 +//! Submit one task at a time so that each tasker is bound to the correct controller.
 +
@@ -663,6 +663,53 @@ index 0000000..9b72914
 +
 +pub const INTERCEPTION_INPUT: u64 = Win32InputMethod::INTERCEPTION.bits();
 +pub(super) const QUEUE_CANCELLED: &str = "MaaRoco task queue was cancelled [[hint:maaroco_queue_cancelled]]";
++
++/// Cancel all instances in the backend before asking the UI to cancel pending starts.
++#[cfg(any(windows, test))]
++fn stop_all_for_f11(state: &MaaState) -> Vec<String> {
++    let ids: Vec<String> = {
++        let mut instances = state.instances.lock().unwrap();
++        let mut requests = state.pre_action_stop_requests.lock().unwrap();
++        instances.iter_mut().filter_map(|(id, instance)| {
++            requests.insert(id.clone());
++            let running = instance.maaroco_queue.is_running(
++                instance.tasker.as_ref().is_some_and(|tasker| tasker.running()));
++            // Cancel under the same lock used by the queue worker so it cannot
++            // start the next task while we are collecting the instance IDs.
++            instance.maaroco_queue.cancel();
++            running.then(|| id.clone())
++        }).collect()
++    };
++    for id in &ids {
++        if let Err(error) = super::maa_core::stop_task_impl(state, id) {
++            log::warn!("F11: failed to stop instance {}: {}", id, error);
++        }
++    }
++    ids
++}
++
++#[cfg(windows)]
++pub fn start_f11_watcher(app: tauri::AppHandle) {
++    use tauri::Emitter;
++    std::thread::Builder::new().name("maaroco-f11".into()).spawn(move || {
++        // Only use the current-down high bit, never the unreliable pressed-since bit.
++        let mut was_down = winsafe::GetAsyncKeyState(winsafe::co::VK::F11);
++        loop {
++            std::thread::sleep(Duration::from_millis(10));
++            let down = winsafe::GetAsyncKeyState(winsafe::co::VK::F11);
++            if down && !was_down {
++                log::info!("F11: native stop requested");
++                let state = app.state::<Arc<MaaState>>();
++                for id in stop_all_for_f11(&state) {
++                    emit_state_changed(&app, &id, "task-stopped");
++                }
++                // Also cancel frontend requests waiting for connection or pre-actions.
++                let _ = app.emit("tray-stop-tasks", ());
++            }
++            was_down = down;
++        }
++    }).expect("Cannot start MaaRoco F11 watcher");
++}
 +
 +#[derive(Debug, Default)]
 +pub struct MaarocoQueue {
@@ -1023,6 +1070,33 @@ index 0000000..9b72914
 +        queue.finish_emitted();
 +        queue.begin().unwrap();
 +        assert!(!queue.cancelled);
++    }
++
++    #[test]
++    fn native_f11_cancels_all_queues_during_controller_transitions() {
++        let state = MaaState::default();
++        {
++            let mut instances = state.instances.lock().unwrap();
++            for id in ["single", "queue", "idle"] {
++                let mut instance = super::super::types::InstanceRuntime::default();
++                if id != "idle" {
++                    instance.maaroco_queue.begin().unwrap();
++                }
++                instances.insert(id.into(), instance);
++            }
++        }
++        let mut stopped = stop_all_for_f11(&state);
++        stopped.sort();
++        assert_eq!(stopped, ["queue", "single"]);
++        assert!(ensure_queue_running(&state, "single").is_err());
++        assert!(ensure_queue_running(&state, "queue").is_err());
++        // Repeated UI/global/native stop signals are safe and cannot resume a queue.
++        stop_all_for_f11(&state);
++        let instances = state.instances.lock().unwrap();
++        assert!(instances["single"].maaroco_queue.cancelled);
++        assert!(instances["queue"].maaroco_queue.cancelled);
++        assert!(!instances["idle"].stop_in_progress);
++        assert_eq!(state.pre_action_stop_requests.lock().unwrap().len(), 3);
 +    }
 +
 +    #[test]
@@ -1954,6 +2028,24 @@ index 84e0ab2..9dfeb7f 100644
              if all_completed {
                  let has_failed = state.statuses.values().any(|s| s == "failed");
                  state.overall_status =
+diff --git a/src-tauri/src/lib.rs b/src-tauri/src/lib.rs
+index 444a547..b4a7ce0 100644
+--- a/src-tauri/src/lib.rs
++++ b/src-tauri/src/lib.rs
+@@ -208,6 +208,13 @@ pub fn run() {
+             // DLL 加载完成后再注册 maa_state（确保 lib_dir 已设置）
+             app.manage(maa_state);
+ 
++            // Stop from the native backend even when game focus or a suspended
++            // WebView prevents delivery of the registered global shortcut.
++            #[cfg(windows)]
++            if app_config.project_name.lock().unwrap().as_deref() == Some("MaaRoco") {
++                commands::maaroco::start_f11_watcher(app.handle().clone());
++            }
++
+             // 初始化系统托盘
+             if let Err(e) = tray::init_tray(app.handle()) {
+                 log::error!("Failed to initialize system tray: {}", e);
 diff --git a/src-tauri/src/main.rs b/src-tauri/src/main.rs
 index c3df40e..d90ff80 100644
 --- a/src-tauri/src/main.rs
@@ -2132,7 +2224,7 @@ index 9be7a3d..b22a583 100644
        }
      ],
 diff --git a/src/App.tsx b/src/App.tsx
-index c850f8a..dbd3b4c 100644
+index c850f8a..b2cfc42 100644
 --- a/src/App.tsx
 +++ b/src/App.tsx
 @@ -645,7 +645,7 @@ function App() {
@@ -2176,7 +2268,7 @@ index c850f8a..dbd3b4c 100644
                currentVersion: result.interface.version,
                cdk: appState.mirrorChyanSettings.cdk || undefined,
                channel: appState.mirrorChyanSettings.channel,
-@@ -1603,6 +1610,20 @@ function App() {
+@@ -1603,6 +1610,18 @@ function App() {
        // 应用内快捷键：开始/结束任务（默认 F10/F11，可在设置中自定义，支持组合键）
        // 使用自定义事件通知 Toolbar 组件，以复用现有启动/停止逻辑
        if (e.repeat) return;
@@ -2184,20 +2276,18 @@ index c850f8a..dbd3b4c 100644
 +      const isMaaRoco = shortcutState.projectInterface?.name === 'MaaRoco';
 +      if (isMaaRoco && e.key === 'F11') {
 +        e.preventDefault();
-+        // 全局注册失败时仍保留应用内停止，包括正在编辑输入框的场景。
-+        if (!isTauri() || shortcutState.globalHotkeyError?.combo === 'F11') {
-+          document.dispatchEvent(
-+            new CustomEvent('mxu-stop-tasks', {
-+              detail: { source: 'hotkey', combo: 'F11' },
-+            }),
-+          );
-+        }
++        // 始终保留应用内停止；注册成功不代表全局事件一定能送达。
++        document.dispatchEvent(
++          new CustomEvent('mxu-stop-tasks', {
++            detail: { source: 'hotkey', combo: 'F11' },
++          }),
++        );
 +        return;
 +      }
        if (shouldIgnoreHotkey(e)) return;
        const combo = getKeyCombo(e);
        if (!combo) {
-@@ -1611,7 +1632,7 @@ function App() {
+@@ -1611,7 +1630,7 @@ function App() {
  
        const { hotkeys } = useAppStore.getState();
        // 全局快捷键开启时跳过本地监听，避免重复触发
@@ -2206,7 +2296,7 @@ index c850f8a..dbd3b4c 100644
  
        const startKey = hotkeys?.startTasks || 'F10';
        const stopKey = hotkeys?.stopTasks || 'F11';
-@@ -1645,16 +1666,17 @@ function App() {
+@@ -1645,16 +1664,17 @@ function App() {
  
    // 全局快捷键（窗口失焦时也生效）
    const hotkeys = useAppStore((state) => state.hotkeys);
@@ -2226,7 +2316,7 @@ index c850f8a..dbd3b4c 100644
  
      // Ctrl -> CommandOrControl
      const toTauriKey = (k: string) => k.replace(/^Ctrl\+/i, 'CommandOrControl+');
-@@ -1663,10 +1685,25 @@ function App() {
+@@ -1663,10 +1683,25 @@ function App() {
      let lastStartTime = 0;
      const registerKeys = async () => {
        // 记录正在注册的按键，失败时用于告知用户具体是哪个组合键
@@ -2254,7 +2344,7 @@ index c850f8a..dbd3b4c 100644
            const now = Date.now();
            if (now - lastStartTime < GLOBAL_HOTKEY_THROTTLE_MS) return;
            lastStartTime = now;
-@@ -1678,14 +1715,8 @@ function App() {
+@@ -1678,14 +1713,8 @@ function App() {
          });
          registeringKey = stopKey;
          // 避免重复注册相同的键
@@ -2271,7 +2361,7 @@ index c850f8a..dbd3b4c 100644
          }
          log.info('全局快捷键已注册:', startKey, stopKey);
          setGlobalHotkeyError(null);
-@@ -1710,7 +1741,7 @@ function App() {
+@@ -1710,7 +1739,7 @@ function App() {
          .then(({ unregisterAll }) => unregisterAll())
          .catch(() => {});
      };
