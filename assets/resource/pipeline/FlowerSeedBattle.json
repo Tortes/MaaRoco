@@ -388,7 +388,12 @@
     },
     "FlowerSeedBattleShinyMarker": {
         "recognition": "TemplateMatch",
-        "template": "battle_shiny_marker.png",
+        "template": [
+            "battle_shiny_marker.png",
+            "battle_shiny_marker_34.png",
+            "battle_shiny_marker_32.png",
+            "battle_shiny_marker_30.png"
+        ],
         "roi": [
             640,
             100,
@@ -396,6 +401,7 @@
             520
         ],
         "threshold": 0.9,
+        "order_by": "Score",
         "method": 5,
         "green_mask": true,
         "action": "StopTask",
