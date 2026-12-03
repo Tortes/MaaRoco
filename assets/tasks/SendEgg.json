@@ -1,0 +1,13 @@
+{
+    "task": [
+        {
+            "name": "SendEgg",
+            "label": "$task.SendEgg.label",
+            "entry": "SendEggOpenInventory",
+            "default_check": false,
+            "description": "$task.SendEgg.description",
+            "controller": ["Win32-Interception"],
+            "group": ["assist"]
+        }
+    ]
+}

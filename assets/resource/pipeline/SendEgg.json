@@ -1,0 +1,124 @@
+{
+    "SendEggOpenInventory": {
+        "recognition": "And",
+        "all_of": [
+            {
+                "recognition": "TemplateMatch",
+                "template": ["send_egg_shortcut.png", "send_egg_shortcut_1336.png"],
+                "roi": [-565, 107, 150, 66],
+                "threshold": 0.86
+            },
+            {
+                "recognition": "TemplateMatch",
+                "template": [
+                    "send_egg_ready.png",
+                    "send_egg_ready_1336.png",
+                    "send_egg_ready_left_star.png",
+                    "send_egg_ready_left_star_1336.png"
+                ],
+                "roi": [-92, -93, 92, 58],
+                "threshold": 0.84
+            }
+        ],
+        "action": {
+            "type": "ClickKey",
+            "param": {"key": 112}
+        },
+        "post_delay": 0,
+        "rate_limit": 250,
+        "timeout": 8000,
+        "next": ["SendEggInventory"]
+    },
+    "SendEggInventory": {
+        "recognition": "TemplateMatch",
+        "template": ["send_egg_inventory.png", "send_egg_inventory_1336.png"],
+        "roi": [53, 0, 209, 75],
+        "method": 10001,
+        "threshold": 0.92,
+        "post_delay": 250,
+        "next": ["SendEggGift", "SendEggWaitForInventory"]
+    },
+    "SendEggGift": {
+        "recognition": "And",
+        "all_of": [
+            "SendEggInventory",
+            {
+                "recognition": "TemplateMatch",
+                "template": ["send_egg_gift.png", "send_egg_gift_1336.png"],
+                "roi": [-345, -83, 150, 77],
+                "method": 10001,
+                "threshold": 0.94
+            }
+        ],
+        "box_index": 1,
+        "action": "Click",
+        "post_delay": 0,
+        "rate_limit": 250,
+        "timeout": 6000,
+        "next": ["SendEggConfirm"]
+    },
+    "SendEggConfirm": {
+        "recognition": "And",
+        "all_of": [
+            {
+                "recognition": "TemplateMatch",
+                "template": ["send_egg_confirm_title.png", "send_egg_confirm_title_1336.png"],
+                "roi": [490, 216, 295, 110],
+                "threshold": 0.90
+            },
+            {
+                "recognition": "TemplateMatch",
+                "template": ["send_egg_confirm.png", "send_egg_confirm_1336.png"],
+                "roi": [630, 534, 244, 98],
+                "threshold": 0.85
+            }
+        ],
+        "box_index": 1,
+        "action": "Click",
+        "post_delay": 300,
+        "rate_limit": 300,
+        "timeout": -1,
+        "next": ["SendEggOpenInventory"]
+    },
+    "SendEggWaitForInventory": {
+        "recognition": "And",
+        "all_of": ["SendEggInventory"],
+        "post_delay": 2000,
+        "rate_limit": 250,
+        "timeout": 5000,
+        "next": ["SendEggGift", "SendEggWaitForGiftButton", "SendEggCloseEmptyInventory"]
+    },
+    "SendEggWaitForGiftButton": {
+        "recognition": "And",
+        "all_of": [
+            "SendEggInventory",
+            {
+                "recognition": "TemplateMatch",
+                "template": ["send_egg_item_details.png", "send_egg_item_details_1336.png"],
+                "roi": [-167, 77, 115, 63],
+                "threshold": 0.87
+            }
+        ],
+        "post_delay": 0,
+        "rate_limit": 250,
+        "timeout": 8000,
+        "next": ["SendEggGift"]
+    },
+    "SendEggCloseEmptyInventory": {
+        "recognition": "And",
+        "all_of": [
+            "SendEggInventory",
+            {
+                "recognition": "TemplateMatch",
+                "template": ["send_egg_close.png", "send_egg_close_1336.png"],
+                "roi": [-129, 6, 75, 64],
+                "threshold": 0.88
+            }
+        ],
+        "box_index": 1,
+        "action": {
+            "type": "Click",
+            "param": {"target_offset": [19, 18, -38, -36]}
+        }
+    }
+}

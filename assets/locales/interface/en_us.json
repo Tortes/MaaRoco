@@ -11,6 +11,8 @@
     "controller.Win32-Launcher.description": "Connects to the Windows desktop, clicks Enter World after detecting the game window, and then finishes the task.",
     "resource.default.label": "Default Resource",
     "group.assist.label": "Assist",
+    "task.SendEgg.label": "Gift Pet Eggs",
+    "task.SendEgg.description": "Open the in-game action menu with Gift Pet Egg assigned to F1. The task presses F1, gifts the selected egg, and confirms. It repeats when the bottom-right icon returns to its ready state and closes the inventory when no eggs are available.",
     "task.LaunchGame.label": "Launch Game (WeGame)",
     "task.LaunchGame.description": "Opens WeGame, switches to the selected QQ or WeChat login source, clicks Start, waits for Roco Kingdom: World, clicks Enter World, and then finishes without running another pipeline. Use the Desktop - Game Launcher controller.",
     "option.WeGamePath.label": "WeGame Path",

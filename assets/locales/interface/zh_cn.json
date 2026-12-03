@@ -11,6 +11,8 @@
     "controller.Win32-Launcher.description": "连接 Windows 桌面以启动游戏；检测到游戏窗口后会自动使用 Interception 控制器点击“进入世界”，随后结束任务。",
     "resource.default.label": "默认资源",
     "group.assist.label": "辅助功能",
+    "task.SendEgg.label": "赠送精灵蛋",
+    "task.SendEgg.description": "在游戏内打开动作菜单，并将“赠送精灵蛋”放在 F1。启动后自动按 F1、赠送当前选中的蛋并确认。右下角图标恢复后继续，背包没有可赠送的蛋时关闭页面并结束。",
     "task.LaunchGame.label": "启动游戏（WeGame）",
     "task.LaunchGame.description": "拉起 WeGame，按所选登录源切换 QQ/微信并点击“启动”，等待游戏窗口后点击“进入世界”，确认进入后结束任务，不会继续执行其它 pipeline。请使用“桌面端 - 游戏启动器”控制器。",
     "option.WeGamePath.label": "WeGame 路径",
