@@ -642,10 +642,10 @@ index c32d227..a0f314c 100644
  // ============================================================================
 diff --git a/src-tauri/src/commands/maaroco.rs b/src-tauri/src/commands/maaroco.rs
 new file mode 100644
-index 0000000..0f7c30e
+index 0000000..7ee7a23
 --- /dev/null
 +++ b/src-tauri/src/commands/maaroco.rs
-@@ -0,0 +1,471 @@
+@@ -0,0 +1,494 @@
 +//! MaaRoco's Windows tasks use the desktop to launch, then a fresh game window.
 +//! Submit one task at a time so that each tasker is bound to the correct controller.
 +
@@ -666,7 +666,7 @@ index 0000000..0f7c30e
 +
 +/// Cancel all instances in the backend before asking the UI to cancel pending starts.
 +#[cfg(any(windows, test))]
-+fn stop_all_for_f11(state: &MaaState) -> Vec<String> {
++fn stop_all_for_hotkey(state: &MaaState) -> Vec<String> {
 +    let ids: Vec<String> = {
 +        let mut instances = state.instances.lock().unwrap();
 +        let mut requests = state.pre_action_stop_requests.lock().unwrap();
@@ -682,34 +682,57 @@ index 0000000..0f7c30e
 +    };
 +    for id in &ids {
 +        if let Err(error) = super::maa_core::stop_task_impl(state, id) {
-+            log::warn!("F11: failed to stop instance {}: {}", id, error);
++            log::warn!("Stop hotkey: failed to stop instance {}: {}", id, error);
 +        }
 +    }
 +    ids
 +}
 +
 +#[cfg(windows)]
-+pub fn start_f11_watcher(app: tauri::AppHandle) {
++pub fn start_stop_hotkey_watcher(app: tauri::AppHandle) {
 +    use tauri::Emitter;
-+    std::thread::Builder::new().name("maaroco-f11".into()).spawn(move || {
-+        // Only use the current-down high bit, never the unreliable pressed-since bit.
-+        let mut was_down = winsafe::GetAsyncKeyState(winsafe::co::VK::F11);
-+        loop {
-+            std::thread::sleep(Duration::from_millis(10));
-+            let down = winsafe::GetAsyncKeyState(winsafe::co::VK::F11);
-+            if down && !was_down {
-+                log::info!("F11: native stop requested");
-+                let state = app.state::<Arc<MaaState>>();
-+                for id in stop_all_for_f11(&state) {
-+                    emit_state_changed(&app, &id, "task-stopped");
++    std::thread::Builder::new()
++        .name("maaroco-stop-hotkey".into())
++        .spawn(move || {
++            let config = app.state::<Arc<super::AppConfigState>>();
++            let mut configured = None::<String>;
++            let mut shortcut = None;
++            let mut press = stop_hotkey::Press::default();
++            loop {
++                std::thread::sleep(Duration::from_millis(10));
++                {
++                    let config = config.config.lock().unwrap();
++                    let setting = stop_hotkey::configured_combo(&config);
++                    if setting != configured.as_deref() {
++                        configured = setting.map(str::to_owned);
++                        shortcut = setting.and_then(stop_hotkey::Shortcut::parse);
++                        if let Some(combo) = setting.filter(|_| shortcut.is_none()) {
++                            log::warn!("Stop hotkey {} cannot be monitored natively", combo);
++                        }
++                    }
 +                }
-+                // Also cancel frontend requests waiting for connection or pre-actions.
-+                let _ = app.emit("tray-stop-tasks", ());
++
++                // WinSafe reads only the current-down high bit of GetAsyncKeyState.
++                if !press.poll(shortcut, winsafe::GetAsyncKeyState) {
++                    continue;
++                }
++                if let Some(combo) = configured.as_deref() {
++                    log::info!("{}: native stop requested", combo);
++                    let state = app.state::<Arc<MaaState>>();
++                    for id in stop_all_for_hotkey(&state) {
++                        emit_state_changed(&app, &id, "task-stopped");
++                    }
++                    // Cancel pending frontend requests as well, with the combo for deduplication.
++                    let _ = app.emit("tray-stop-tasks", combo);
++                }
 +            }
-+            was_down = down;
-+        }
-+    }).expect("Cannot start MaaRoco F11 watcher");
++        })
++        .expect("Cannot start MaaRoco stop hotkey watcher");
 +}
++
++#[cfg(windows)]
++#[path = "maaroco_stop_hotkey.rs"]
++mod stop_hotkey;
 +
 +#[derive(Debug, Default)]
 +pub struct MaarocoQueue {
@@ -1073,7 +1096,7 @@ index 0000000..0f7c30e
 +    }
 +
 +    #[test]
-+    fn native_f11_cancels_all_queues_during_controller_transitions() {
++    fn native_stop_hotkey_cancels_all_queues_during_controller_transitions() {
 +        let state = MaaState::default();
 +        {
 +            let mut instances = state.instances.lock().unwrap();
@@ -1085,13 +1108,13 @@ index 0000000..0f7c30e
 +                instances.insert(id.into(), instance);
 +            }
 +        }
-+        let mut stopped = stop_all_for_f11(&state);
++        let mut stopped = stop_all_for_hotkey(&state);
 +        stopped.sort();
 +        assert_eq!(stopped, ["queue", "single"]);
 +        assert!(ensure_queue_running(&state, "single").is_err());
 +        assert!(ensure_queue_running(&state, "queue").is_err());
 +        // Repeated UI/global/native stop signals are safe and cannot resume a queue.
-+        stop_all_for_f11(&state);
++        stop_all_for_hotkey(&state);
 +        let instances = state.instances.lock().unwrap();
 +        assert!(instances["single"].maaroco_queue.cancelled);
 +        assert!(instances["queue"].maaroco_queue.cancelled);
@@ -1838,6 +1861,205 @@ index 0000000..32a5daa
 +        assert!(backup.join("config/instances/default.json").exists());
 +    }
 +}
+diff --git a/src-tauri/src/commands/maaroco_stop_hotkey.rs b/src-tauri/src/commands/maaroco_stop_hotkey.rs
+new file mode 100644
+index 0000000..c6f7cda
+--- /dev/null
++++ b/src-tauri/src/commands/maaroco_stop_hotkey.rs
+@@ -0,0 +1,193 @@
++//! Translate the configured MXU shortcut to a Win32 key and sample fresh presses.
++
++use serde_json::Value;
++use tauri_plugin_global_shortcut::{Code, Modifiers};
++use winsafe::co::VK;
++
++pub(super) fn configured_combo(config: &Value) -> Option<&str> {
++    let hotkeys = &config["settings"]["hotkeys"];
++    if hotkeys["globalEnabled"].as_bool() == Some(false) {
++        return None;
++    }
++    Some(
++        hotkeys["stopTasks"]
++            .as_str()
++            .filter(|combo| !combo.is_empty())
++            .unwrap_or("F11"),
++    )
++}
++
++#[derive(Clone, Copy, Debug, Eq, PartialEq)]
++pub(super) struct Shortcut {
++    key: VK,
++    modifiers: Modifiers,
++}
++
++impl Shortcut {
++    pub(super) fn parse(combo: &str) -> Option<Self> {
++        let shortcut: tauri_plugin_global_shortcut::Shortcut = if let Some(prefix) = combo.strip_suffix(' ') {
++            // Older settings could store the browser's literal space key.
++            format!("{prefix}Space").parse().ok()?
++        } else {
++            combo.parse().ok()?
++        };
++        Some(Self {
++            key: virtual_key(shortcut.key)?,
++            modifiers: shortcut.mods,
++        })
++    }
++}
++
++fn virtual_key(code: Code) -> Option<VK> {
++    let key = match code {
++        Code::Backspace => VK::BACK,
++        Code::Tab => VK::TAB,
++        Code::Enter => VK::RETURN,
++        Code::Space => VK::SPACE,
++        Code::Pause => VK::PAUSE,
++        Code::CapsLock => VK::CAPITAL,
++        Code::Escape => VK::ESCAPE,
++        Code::PageUp => VK::PRIOR,
++        Code::PageDown => VK::NEXT,
++        Code::End => VK::END,
++        Code::Home => VK::HOME,
++        Code::ArrowLeft => VK::LEFT,
++        Code::ArrowUp => VK::UP,
++        Code::ArrowRight => VK::RIGHT,
++        Code::ArrowDown => VK::DOWN,
++        Code::PrintScreen => VK::SNAPSHOT,
++        Code::Insert => VK::INSERT,
++        Code::Delete => VK::DELETE,
++        Code::NumLock => VK::NUMLOCK,
++        Code::ScrollLock => VK::SCROLL,
++        Code::NumpadMultiply => VK::MULTIPLY,
++        Code::NumpadAdd => VK::ADD,
++        Code::NumpadSubtract => VK::SUBTRACT,
++        Code::NumpadDecimal => VK::DECIMAL,
++        Code::NumpadDivide => VK::DIVIDE,
++        Code::Equal => VK::OEM_PLUS,
++        Code::Comma => VK::OEM_COMMA,
++        Code::Minus => VK::OEM_MINUS,
++        Code::Period => VK::OEM_PERIOD,
++        Code::Semicolon => VK::OEM_1,
++        Code::Slash => VK::OEM_2,
++        Code::Backquote => VK::OEM_3,
++        Code::BracketLeft => VK::OEM_4,
++        Code::Backslash => VK::OEM_5,
++        Code::BracketRight => VK::OEM_6,
++        Code::Quote => VK::OEM_7,
++        _ => {
++            let name = code.to_string();
++            let raw = match name.as_bytes() {
++                [b'K', b'e', b'y', key @ b'A'..=b'Z'] => u16::from(*key),
++                [b'D', b'i', b'g', b'i', b't', key @ b'0'..=b'9'] => u16::from(*key),
++                [b'N', b'u', b'm', b'p', b'a', b'd', key @ b'0'..=b'9'] => {
++                    VK::NUMPAD0.raw() + u16::from(*key - b'0')
++                }
++                _ => {
++                    let number = name.strip_prefix('F')?.parse::<u16>().ok()?;
++                    if !(1..=24).contains(&number) {
++                        return None;
++                    }
++                    VK::F1.raw() + number - 1
++                }
++            };
++            // The branches above only generate defined, contiguous Win32 virtual-key values.
++            unsafe { VK::from_raw(raw) }
++        }
++    };
++    Some(key)
++}
++
++#[derive(Default)]
++pub(super) struct Press {
++    current: Option<Shortcut>,
++    key_down: bool,
++}
++
++impl Press {
++    pub(super) fn poll(&mut self, shortcut: Option<Shortcut>, mut is_down: impl FnMut(VK) -> bool) -> bool {
++        let key_down = shortcut.is_some_and(|selected| is_down(selected.key));
++        // A key held during startup, rebinding, or re-enabling must be released before it can stop.
++        let fresh = self.current == shortcut && !self.key_down && key_down;
++        self.current = shortcut;
++        self.key_down = key_down;
++
++        let Some(selected) = shortcut.filter(|_| fresh) else {
++            return false;
++        };
++        let modifiers = selected.modifiers;
++        is_down(VK::CONTROL) == modifiers.contains(Modifiers::CONTROL)
++            && is_down(VK::SHIFT) == modifiers.contains(Modifiers::SHIFT)
++            && is_down(VK::MENU) == modifiers.contains(Modifiers::ALT)
++            && (is_down(VK::LWIN) || is_down(VK::RWIN)) == modifiers.contains(Modifiers::SUPER)
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use serde_json::json;
++
++    #[test]
++    fn persisted_combo_and_disabled_global_setting() {
++        assert_eq!(configured_combo(&json!({})), Some("F11"));
++        assert_eq!(
++            configured_combo(&json!({"settings": {"hotkeys": {"stopTasks": "Ctrl+F9"}}})),
++            Some("Ctrl+F9"),
++        );
++        assert_eq!(
++            configured_combo(&json!({
++                "settings": {"hotkeys": {"stopTasks": "Ctrl+F9", "globalEnabled": false}}
++            })),
++            None,
++        );
++    }
++
++    #[test]
++    fn covers_common_tauri_keys_and_rejects_invalid_combos() {
++        for (combo, key, modifiers) in [
++            ("Ctrl+F9", VK::F9, Modifiers::CONTROL),
++            ("Alt+Shift+K", VK::CHAR_K, Modifiers::ALT | Modifiers::SHIFT),
++            ("Ctrl+Shift+Digit1", VK::CHAR_1, Modifiers::CONTROL | Modifiers::SHIFT),
++            ("Ctrl+Space", VK::SPACE, Modifiers::CONTROL),
++            ("Ctrl+ ", VK::SPACE, Modifiers::CONTROL),
++            ("Ctrl+Shift+Equal", VK::OEM_PLUS, Modifiers::CONTROL | Modifiers::SHIFT),
++            ("Alt+Numpad7", VK::NUMPAD7, Modifiers::ALT),
++            ("F24", VK::F24, Modifiers::empty()),
++        ] {
++            assert_eq!(Shortcut::parse(combo), Some(Shortcut { key, modifiers }));
++        }
++        assert_eq!(Shortcut::parse("Ctrl"), None);
++        assert_eq!(Shortcut::parse("F25"), None);
++        assert_eq!(Shortcut::parse("Shift+A+B"), None);
++    }
++
++    #[test]
++    fn exact_modifiers_and_a_fresh_press_are_required() {
++        let shortcut = Shortcut::parse("Ctrl+Shift+F9");
++        let mut press = Press::default();
++        let mut sample = |down: &[VK]| press.poll(shortcut, |key| down.contains(&key));
++        assert!(!sample(&[VK::F9, VK::CONTROL, VK::SHIFT]));
++        assert!(!sample(&[]));
++        assert!(!sample(&[VK::F9, VK::CONTROL, VK::SHIFT, VK::MENU]));
++        assert!(!sample(&[VK::F9, VK::CONTROL, VK::SHIFT]));
++        assert!(!sample(&[VK::CONTROL, VK::SHIFT]));
++        assert!(sample(&[VK::F9, VK::CONTROL, VK::SHIFT]));
++        assert!(!sample(&[VK::F9, VK::CONTROL, VK::SHIFT]));
++    }
++
++    #[test]
++    fn ignores_held_keys_when_rebinding_or_reenabling() {
++        let mut press = Press::default();
++        let old = Shortcut::parse("F11");
++        let new = Shortcut::parse("Alt+F9");
++        assert!(!press.poll(old, |_| false));
++        assert!(!press.poll(new, |key| [VK::MENU, VK::F9].contains(&key)));
++        assert!(!press.poll(new, |key| [VK::MENU, VK::F9].contains(&key)));
++        assert!(!press.poll(new, |key| key == VK::MENU));
++        assert!(press.poll(new, |key| [VK::MENU, VK::F9].contains(&key)));
++        assert!(!press.poll(None, |_| true));
++        assert!(!press.poll(new, |key| [VK::MENU, VK::F9].contains(&key)));
++    }
++}
 diff --git a/src-tauri/src/commands/mod.rs b/src-tauri/src/commands/mod.rs
 index 1e48245..d86bf13 100644
 --- a/src-tauri/src/commands/mod.rs
@@ -2029,7 +2251,7 @@ index 84e0ab2..9dfeb7f 100644
                  let has_failed = state.statuses.values().any(|s| s == "failed");
                  state.overall_status =
 diff --git a/src-tauri/src/lib.rs b/src-tauri/src/lib.rs
-index 444a547..b4a7ce0 100644
+index 444a547..f3c9986 100644
 --- a/src-tauri/src/lib.rs
 +++ b/src-tauri/src/lib.rs
 @@ -208,6 +208,13 @@ pub fn run() {
@@ -2040,7 +2262,7 @@ index 444a547..b4a7ce0 100644
 +            // WebView prevents delivery of the registered global shortcut.
 +            #[cfg(windows)]
 +            if app_config.project_name.lock().unwrap().as_deref() == Some("MaaRoco") {
-+                commands::maaroco::start_f11_watcher(app.handle().clone());
++                commands::maaroco::start_stop_hotkey_watcher(app.handle().clone());
 +            }
 +
              // 初始化系统托盘
@@ -2224,10 +2446,67 @@ index 9be7a3d..b22a583 100644
        }
      ],
 diff --git a/src/App.tsx b/src/App.tsx
-index c850f8a..b2cfc42 100644
+index c850f8a..53b205d 100644
 --- a/src/App.tsx
 +++ b/src/App.tsx
-@@ -645,7 +645,7 @@ function App() {
+@@ -16,6 +16,14 @@ import {
+   ConnectionPanel,
+ } from '@/components';
+ import { BackgroundOverlay } from '@/components/BackgroundOverlay';
++import { buildHotkeyCombo } from '@/components/FormControls';
++import {
++  createTaskShortcutRegistrar,
++  sameTaskShortcut,
++  taskShortcutName,
++  taskShortcuts,
++  type TaskShortcut,
++} from '@/utils/taskHotkeys';
+ import type { BadPathType } from '@/components';
+ import {
+   autoLoadInterface,
+@@ -46,7 +54,7 @@ import { initTelemetry, isTelemetryBlockedByBuild } from '@/services/telemetrySe
+ import { useTranslation } from 'react-i18next';
+ import { invoke } from '@tauri-apps/api/core';
+ import { useShallow } from 'zustand/react/shallow';
+-// register/unregisterAll 在 useEffect 内动态导入，此处仅声明类型引用
++// 快捷键插件在桌面端动态导入。
+ // （动态导入可避免浏览器环境加载失败）
+ let _globalShortcutModule: typeof import('@tauri-apps/plugin-global-shortcut') | null = null;
+ async function getGlobalShortcut() {
+@@ -91,6 +99,32 @@ import { ScrollText } from 'lucide-react';
+ import { defaultConfig, defaultWindowSize, isValidMxuConfig } from '@/types/config';
+ 
+ const log = loggers.app;
++const registerTaskShortcuts = createTaskShortcutRegistrar(getGlobalShortcut, (error) =>
++  log.warn('释放全局快捷键失败:', error),
++);
++type ShortcutSource = 'hotkey' | 'global-hotkey' | 'native-hotkey';
++const STOP_DELIVERY_WINDOW_MS = 150;
++let lastStop: { combo: string; source: ShortcutSource; time: number } | undefined;
++
++function dispatchTaskShortcut(shortcut: TaskShortcut, source: ShortcutSource) {
++  if (shortcut.action === 'stop') {
++    const combo = taskShortcutName(shortcut.combo);
++    const time = performance.now();
++    // The global plugin and the native key watcher can deliver the same press.
++    if (
++      lastStop &&
++      lastStop.combo === combo &&
++      lastStop.source !== source &&
++      time - lastStop.time < STOP_DELIVERY_WINDOW_MS
++    ) return;
++    lastStop = { combo, source, time };
++  }
++  document.dispatchEvent(
++    new CustomEvent(`mxu-${shortcut.action}-tasks`, {
++      detail: { source, combo: shortcut.combo },
++    }),
++  );
++}
+ 
+ type LoadingState = 'loading' | 'success' | 'error';
+ 
+@@ -645,7 +679,7 @@ function App() {
        }
  
        // 应用配置
@@ -2236,7 +2515,7 @@ index c850f8a..b2cfc42 100644
          importConfig(config);
        }
  
-@@ -849,6 +849,10 @@ function App() {
+@@ -849,6 +883,10 @@ function App() {
          const currentInstances = storeState.instances;
          const pi = storeState.projectInterface;
          const presets = pi?.preset;
@@ -2247,7 +2526,7 @@ index c850f8a..b2cfc42 100644
  
          if (presets && presets.length > 0 && !storeState.presetInitialized) {
            // 有预设且尚未完成预设初始化 → 为每个预设创建一个 tab 并应用
-@@ -1054,7 +1058,10 @@ function App() {
+@@ -1054,7 +1092,10 @@ function App() {
        }
  
        // 自动检查更新并下载（调试版本跳过，MXU 开发模式跳过）
@@ -2259,7 +2538,7 @@ index c850f8a..b2cfc42 100644
          if (import.meta.env.DEV) {
            log.info('MXU 开发模式，跳过自动更新检查');
          } else if (isDebugVersion(result.interface.version)) {
-@@ -1063,7 +1070,7 @@ function App() {
+@@ -1063,7 +1104,7 @@ function App() {
            const appState = useAppStore.getState();
            try {
              const updateResult = await checkAndPrepareDownload({
@@ -2268,86 +2547,154 @@ index c850f8a..b2cfc42 100644
                currentVersion: result.interface.version,
                cdk: appState.mirrorChyanSettings.cdk || undefined,
                channel: appState.mirrorChyanSettings.channel,
-@@ -1603,6 +1610,18 @@ function App() {
-       // 应用内快捷键：开始/结束任务（默认 F10/F11，可在设置中自定义，支持组合键）
-       // 使用自定义事件通知 Toolbar 组件，以复用现有启动/停止逻辑
-       if (e.repeat) return;
-+      const shortcutState = useAppStore.getState();
-+      const isMaaRoco = shortcutState.projectInterface?.name === 'MaaRoco';
-+      if (isMaaRoco && e.key === 'F11') {
-+        e.preventDefault();
-+        // 始终保留应用内停止；注册成功不代表全局事件一定能送达。
-+        document.dispatchEvent(
-+          new CustomEvent('mxu-stop-tasks', {
-+            detail: { source: 'hotkey', combo: 'F11' },
-+          }),
-+        );
-+        return;
+@@ -1514,28 +1555,7 @@ function App() {
+   const devMode = useAppStore((state) => state.devMode);
+ 
+   // 生成统一的快捷键组合字符串，例如：Ctrl+Shift+F10、Alt+Enter、F10
+-  function getKeyCombo(e: KeyboardEvent): string {
+-    const parts: string[] = [];
+-    if (e.ctrlKey || e.metaKey) parts.push('Ctrl');
+-    if (e.altKey) parts.push('Alt');
+-    if (e.shiftKey) parts.push('Shift');
+-
+-    let key = e.key;
+-    // 过滤纯修饰键
+-    if (key === 'Control' || key === 'Shift' || key === 'Alt' || key === 'Meta') {
+-      return parts.join('+');
+-    }
+-
+-    // 统一大小写：Function 键保持原样，其他转大写单字母
+-    if (/^f\d+$/i.test(key)) {
+-      key = key.toUpperCase();
+-    } else if (key.length === 1) {
+-      key = key.toUpperCase();
+-    }
+-
+-    parts.push(key);
+-    return parts.join('+');
+-  }
++  const registeredTaskShortcuts = useRef<ReadonlySet<string>>(new Set());
+ 
+   useEffect(() => {
+     const shouldIgnoreHotkey = (e: KeyboardEvent) => {
+@@ -1551,6 +1571,29 @@ function App() {
+     };
+ 
+     const handleKeyDown = (e: KeyboardEvent) => {
++      if (!e.repeat && !e.defaultPrevented && !shouldIgnoreHotkey(e)) {
++        const { hotkeys, projectInterface } = useAppStore.getState();
++        const isMaaRoco = projectInterface?.name === 'MaaRoco';
++        const combo = buildHotkeyCombo(e);
++        const shortcut = combo && taskShortcuts(
++          hotkeys.startTasks,
++          hotkeys.stopTasks,
++          isMaaRoco,
++        ).find((binding) => sameTaskShortcut(binding.combo, combo));
++
++        // Keep MaaRoco's local stop available if the registered event is not delivered.
++        if (
++          shortcut &&
++          ((isMaaRoco && shortcut.action === 'stop') ||
++            !hotkeys.globalEnabled ||
++            !registeredTaskShortcuts.current.has(taskShortcutName(shortcut.combo)))
++        ) {
++          e.preventDefault();
++          dispatchTaskShortcut(shortcut, 'hotkey');
++          return;
++        }
 +      }
-       if (shouldIgnoreHotkey(e)) return;
-       const combo = getKeyCombo(e);
-       if (!combo) {
-@@ -1611,7 +1630,7 @@ function App() {
++
+       const isCtrlOrMeta = e.ctrlKey || e.metaKey;
  
-       const { hotkeys } = useAppStore.getState();
-       // 全局快捷键开启时跳过本地监听，避免重复触发
+       // F5 - 刷新（生产环境下，开发模式关闭时屏蔽）
+@@ -1600,38 +1643,6 @@ function App() {
+         }
+       }
+ 
+-      // 应用内快捷键：开始/结束任务（默认 F10/F11，可在设置中自定义，支持组合键）
+-      // 使用自定义事件通知 Toolbar 组件，以复用现有启动/停止逻辑
+-      if (e.repeat) return;
+-      if (shouldIgnoreHotkey(e)) return;
+-      const combo = getKeyCombo(e);
+-      if (!combo) {
+-        return;
+-      }
+-
+-      const { hotkeys } = useAppStore.getState();
+-      // 全局快捷键开启时跳过本地监听，避免重复触发
 -      if (hotkeys?.globalEnabled) return;
-+      if (hotkeys?.globalEnabled || isMaaRoco) return;
- 
-       const startKey = hotkeys?.startTasks || 'F10';
-       const stopKey = hotkeys?.stopTasks || 'F11';
-@@ -1645,16 +1664,17 @@ function App() {
+-
+-      const startKey = hotkeys?.startTasks || 'F10';
+-      const stopKey = hotkeys?.stopTasks || 'F11';
+-
+-      if (combo === startKey) {
+-        e.preventDefault();
+-        document.dispatchEvent(
+-          new CustomEvent('mxu-start-tasks', { detail: { source: 'hotkey', combo } }),
+-        );
+-        return;
+-      }
+-
+-      if (combo === stopKey) {
+-        e.preventDefault();
+-        document.dispatchEvent(
+-          new CustomEvent('mxu-stop-tasks', { detail: { source: 'hotkey', combo } }),
+-        );
+-        return;
+-      }
+-
+       // F12 - 开发者工具（生产环境屏蔽）
+       if (e.key === 'F12' && import.meta.env.PROD) {
+         e.preventDefault();
+@@ -1645,77 +1656,41 @@ function App() {
  
    // 全局快捷键（窗口失焦时也生效）
    const hotkeys = useAppStore((state) => state.hotkeys);
 +  const isMaaRocoProject = useAppStore((state) => state.projectInterface?.name === 'MaaRoco');
++  const shortcutsReady = useAppStore((state) => state.configPersistenceReady);
    useEffect(() => {
      const { setGlobalHotkeyError } = useAppStore.getState();
 -    if (!hotkeys?.globalEnabled) {
-+    if (!hotkeys?.globalEnabled && !isMaaRocoProject) {
-       setGlobalHotkeyError(null);
-       return;
-     }
-     if (!isTauri()) return; // 浏览器环境不支持全局快捷键
- 
-     const startKey = hotkeys.startTasks || 'F10';
+-      setGlobalHotkeyError(null);
+-      return;
+-    }
+-    if (!isTauri()) return; // 浏览器环境不支持全局快捷键
+-
+-    const startKey = hotkeys.startTasks || 'F10';
 -    const stopKey = hotkeys.stopTasks || 'F11';
-+    const stopKey = isMaaRocoProject ? 'F11' : hotkeys.stopTasks || 'F11';
- 
-     // Ctrl -> CommandOrControl
-     const toTauriKey = (k: string) => k.replace(/^Ctrl\+/i, 'CommandOrControl+');
-@@ -1663,10 +1683,25 @@ function App() {
-     let lastStartTime = 0;
-     const registerKeys = async () => {
-       // 记录正在注册的按键，失败时用于告知用户具体是哪个组合键
+-
+-    // Ctrl -> CommandOrControl
+-    const toTauriKey = (k: string) => k.replace(/^Ctrl\+/i, 'CommandOrControl+');
+-
+-    const GLOBAL_HOTKEY_THROTTLE_MS = 1000;
+-    let lastStartTime = 0;
+-    const registerKeys = async () => {
+-      // 记录正在注册的按键，失败时用于告知用户具体是哪个组合键
 -      let registeringKey = startKey;
-+      let registeringKey = isMaaRocoProject ? stopKey : startKey;
-       try {
-         const { register } = await getGlobalShortcut();
+-      try {
+-        const { register } = await getGlobalShortcut();
 -        await register(toTauriKey(startKey), () => {
-+        const registerStopKey = () =>
-+          register(toTauriKey(stopKey), (event) => {
-+            if (event.state !== 'Pressed') return;
-+            document.dispatchEvent(
-+              new CustomEvent('mxu-stop-tasks', {
-+                detail: { source: 'global-hotkey', combo: stopKey },
-+              }),
-+            );
-+          });
-+        if (isMaaRocoProject) {
-+          registeringKey = stopKey;
-+          await registerStopKey();
-+        }
-+        registeringKey = startKey;
-+        await register(toTauriKey(startKey), (event) => {
-+          if (event.state !== 'Pressed') return;
-           const now = Date.now();
-           if (now - lastStartTime < GLOBAL_HOTKEY_THROTTLE_MS) return;
+-          const now = Date.now();
+-          if (now - lastStartTime < GLOBAL_HOTKEY_THROTTLE_MS) return;
++    setGlobalHotkeyError(null);
++    if (!shortcutsReady || !hotkeys.globalEnabled || !isTauri()) return;
++
++    let lastStartTime = -Infinity;
++    const dispose = registerTaskShortcuts(
++      taskShortcuts(hotkeys.startTasks, hotkeys.stopTasks, isMaaRocoProject),
++      (shortcut) => {
++        if (shortcut.action === 'start') {
++          const now = performance.now();
++          if (now - lastStartTime < 1000) return;
            lastStartTime = now;
-@@ -1678,14 +1713,8 @@ function App() {
-         });
-         registeringKey = stopKey;
-         // 避免重复注册相同的键
+-          document.dispatchEvent(
+-            new CustomEvent('mxu-start-tasks', {
+-              detail: { source: 'global-hotkey', combo: startKey },
+-            }),
+-          );
+-        });
+-        registeringKey = stopKey;
+-        // 避免重复注册相同的键
 -        if (stopKey !== startKey) {
 -          await register(toTauriKey(stopKey), () => {
 -            document.dispatchEvent(
@@ -2356,20 +2703,86 @@ index c850f8a..b2cfc42 100644
 -              }),
 -            );
 -          });
-+        if (!isMaaRocoProject && stopKey !== startKey) {
-+          await registerStopKey();
          }
-         log.info('全局快捷键已注册:', startKey, stopKey);
-         setGlobalHotkeyError(null);
-@@ -1710,7 +1739,7 @@ function App() {
-         .then(({ unregisterAll }) => unregisterAll())
-         .catch(() => {});
+-        log.info('全局快捷键已注册:', startKey, stopKey);
+-        setGlobalHotkeyError(null);
+-      } catch (err) {
+-        log.error('注册全局快捷键失败:', err);
+-
+-        const message = err instanceof Error ? err.message : String(err);
+-        let conflict = /already registered/i.test(message);
+-        if (!conflict) {
+-          conflict = await getGlobalShortcut()
+-            .then(({ isRegistered }) => isRegistered(toTauriKey(registeringKey)))
+-            .catch(() => false);
+-        }
+-
+-        setGlobalHotkeyError({ combo: registeringKey, conflict, message });
+-      }
+-    };
+-
+-    registerKeys();
++        dispatchTaskShortcut(shortcut, 'global-hotkey');
++      },
++      (registered, error) => {
++        registeredTaskShortcuts.current = registered;
++        setGlobalHotkeyError(error);
++        if (error) log.warn('注册全局快捷键失败:', error.combo, error.message);
++      },
++    );
+     return () => {
+-      getGlobalShortcut()
+-        .then(({ unregisterAll }) => unregisterAll())
+-        .catch(() => {});
++      registeredTaskShortcuts.current = new Set();
++      dispose();
      };
 -  }, [hotkeys?.globalEnabled, hotkeys?.startTasks, hotkeys?.stopTasks]);
-+  }, [hotkeys?.globalEnabled, hotkeys?.startTasks, hotkeys?.stopTasks, isMaaRocoProject]);
++  }, [shortcutsReady, hotkeys.globalEnabled, hotkeys.startTasks, hotkeys.stopTasks, isMaaRocoProject]);
  
    // 监听托盘菜单事件（开始/停止任务）
    useEffect(() => {
+     if (!isTauri()) return;
+ 
++    let cancelled = false;
+     let unlistenStart: (() => void) | null = null;
+     let unlistenStop: (() => void) | null = null;
+ 
+@@ -1729,11 +1704,23 @@ function App() {
+             new CustomEvent('mxu-start-tasks', { detail: { source: 'tray' } }),
+           );
+         });
++        if (cancelled) {
++          unlistenStart();
++          return;
++        }
+ 
+-        unlistenStop = await listen('tray-stop-tasks', () => {
+-          log.info('收到托盘停止任务事件');
+-          document.dispatchEvent(new CustomEvent('mxu-stop-tasks', { detail: { source: 'tray' } }));
++        unlistenStop = await listen<string | null>('tray-stop-tasks', ({ payload }) => {
++          if (typeof payload === 'string') {
++            dispatchTaskShortcut({ action: 'stop', combo: payload }, 'native-hotkey');
++          } else {
++            log.info('收到托盘停止任务事件');
++            document.dispatchEvent(new CustomEvent('mxu-stop-tasks', { detail: { source: 'tray' } }));
++          }
+         });
++        if (cancelled) {
++          unlistenStop();
++          return;
++        }
+ 
+         log.info('托盘事件监听已注册');
+       } catch (err) {
+@@ -1744,6 +1731,7 @@ function App() {
+     setupTrayListeners();
+ 
+     return () => {
++      cancelled = true;
+       if (unlistenStart) unlistenStart();
+       if (unlistenStop) unlistenStop();
+     };
 diff --git a/src/components/AddTaskPanel.tsx b/src/components/AddTaskPanel.tsx
 index e3c6362..9a36674 100644
 --- a/src/components/AddTaskPanel.tsx
@@ -2494,6 +2907,36 @@ index e3c6362..9a36674 100644
                            onClick={() => handleAddSpecialTask(specialTask)}
                            className={clsx(
                              'flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs transition-colors',
+diff --git a/src/components/FormControls.tsx b/src/components/FormControls.tsx
+index fcaf3a0..cf2173b 100644
+--- a/src/components/FormControls.tsx
++++ b/src/components/FormControls.tsx
+@@ -282,7 +282,7 @@ interface TimeInputProps {
+  * 流水线热键可保留 Command/Windows 键语义，并将浏览器键名规范化为协议映射表键名。
+  */
+ export function buildHotkeyCombo(
+-  e: React.KeyboardEvent,
++  e: Pick<React.KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>,
+   { preserveMeta = false, normalizePipelineKey = false }: BuildHotkeyComboOptions = {},
+ ): string | null {
+   const parts: string[] = [];
+@@ -297,6 +297,16 @@ export function buildHotkeyCombo(
+   }
+   if (normalizePipelineKey) {
+     key = PIPELINE_HOTKEY_KEY_NAMES[key] ?? key;
++  } else if (key === ' ') {
++    key = 'Space';
++  } else if (key === '+' && e.code === 'NumpadAdd') {
++    key = e.code;
++  } else if (e.shiftKey && key.length === 1 && !/^[a-z]$/i.test(key)) {
++    // A shifted printable key such as '!' still registers as Shift+1.
++    if (/^Digit[0-9]$/.test(e.code)) key = e.code.slice(-1);
++    else if (/^(Backquote|Backslash|BracketLeft|BracketRight|Comma|Equal|Minus|Period|Quote|Semicolon|Slash)$/.test(e.code)) {
++      key = e.code;
++    }
+   }
+   if (/^f\d+$/i.test(key) || key.length === 1) {
+     key = key.toUpperCase();
 diff --git a/src/components/TabBar.tsx b/src/components/TabBar.tsx
 index db97741..19f3fd8 100644
 --- a/src/components/TabBar.tsx
@@ -2760,7 +3203,7 @@ index e119542..742de1d 100644
                        : task.runOnce
                          ? 'text-accent'
 diff --git a/src/components/TaskList.tsx b/src/components/TaskList.tsx
-index 5820414..39995a9 100644
+index 5820414..54bc0b5 100644
 --- a/src/components/TaskList.tsx
 +++ b/src/components/TaskList.tsx
 @@ -1,4 +1,5 @@
@@ -2781,7 +3224,7 @@ index 5820414..39995a9 100644
  import { loggers } from '@/utils/logger';
  import { toast } from 'sonner';
  import clsx from 'clsx';
-@@ -284,26 +287,78 @@ export function TaskList() {
+@@ -284,26 +287,79 @@ export function TaskList() {
      clearLastAddedTaskId,
      projectInterface,
      skippedPresetInstanceIds,
@@ -2790,6 +3233,7 @@ index 5820414..39995a9 100644
    } = useAppStore();
  
    const instance = getActiveInstance();
++  const hotkeys = useAppStore((state) => state.hotkeys);
    const isInstanceRunning = instance?.isRunning || false;
 +  const [dockDropIndex, setDockDropIndex] = useState<number | null>(null);
    const { state: menuState, showAt: showMenuAt, hide: hideMenu } = useContextMenu();
@@ -2865,7 +3309,7 @@ index 5820414..39995a9 100644
        });
        // 清除标记，避免重复触发
        clearLastAddedTaskId();
-@@ -503,14 +558,18 @@ export function TaskList() {
+@@ -503,14 +559,18 @@ export function TaskList() {
    if (tasks.length === 0 && !showPreActions) {
      return (
        <>
@@ -2886,7 +3330,7 @@ index 5820414..39995a9 100644
                <ImportConfigButton instanceId={instance.id} />
              </div>
            )}
-@@ -528,6 +587,7 @@ export function TaskList() {
+@@ -528,6 +588,7 @@ export function TaskList() {
          <div
            className="flex-1 flex flex-col overflow-y-auto p-3 gap-2"
            onContextMenu={handleListContextMenu}
@@ -2894,7 +3338,7 @@ index 5820414..39995a9 100644
          >
            {showPreActions && (
              <DndContext
-@@ -582,8 +642,12 @@ export function TaskList() {
+@@ -582,8 +643,17 @@ export function TaskList() {
          className="flex-1 overflow-y-auto overflow-x-hidden p-3"
          onClick={() => showAddTaskPanel && setShowAddTaskPanel(false)}
          onContextMenu={handleListContextMenu}
@@ -2902,12 +3346,17 @@ index 5820414..39995a9 100644
        >
          <div className="space-y-2">
 +          {instance.maarocoMode === 'single' && (
-+            <p className="px-1 pb-1 text-xs text-text-muted">{t('maaroco.singleHint')}</p>
++            <p className="px-1 pb-1 text-xs text-text-muted">
++              {t('maaroco.singleHint')}{' '}
++              {t(hotkeys.globalEnabled ? 'maaroco.globalStopHint' : 'maaroco.localStopHint', {
++                combo: hotkeys.stopTasks,
++              })}
++            </p>
 +          )}
            {/* 前置任务（pretask）卡片：位于前置程序之上 */}
            {pretaskTasks.length > 0 && (
              <DndContext
-@@ -645,11 +709,17 @@ export function TaskList() {
+@@ -645,11 +715,17 @@ export function TaskList() {
              >
                <div className="space-y-2">
                  {normalTasks.map((task) => (
@@ -3137,33 +3586,51 @@ index 644006d..54cea70 100644
            )}
          </button>
 diff --git a/src/components/settings/HotkeySection.tsx b/src/components/settings/HotkeySection.tsx
-index 85a6b75..8b42303 100644
+index 85a6b75..8d6b196 100644
 --- a/src/components/settings/HotkeySection.tsx
 +++ b/src/components/settings/HotkeySection.tsx
-@@ -7,6 +7,7 @@ import { DesktopOnlyWrapper } from '@/components/ui/DesktopOnlyWrapper';
+@@ -3,10 +3,12 @@ import { Keyboard, Play, StopCircle, AlertCircle, Globe } from 'lucide-react';
+ import { useAppStore } from '@/stores/appStore';
+ import { SwitchButton, buildHotkeyCombo } from '@/components/FormControls';
+ import { DesktopOnlyWrapper } from '@/components/ui/DesktopOnlyWrapper';
++import { sameTaskShortcut } from '@/utils/taskHotkeys';
+ 
  export function HotkeySection() {
    const { t } = useTranslation();
    const { hotkeys, setHotkeys } = useAppStore();
-+  const fixedStopHotkey = useAppStore((state) => state.projectInterface?.name === 'MaaRoco');
++  const isMaaRoco = useAppStore((state) => state.projectInterface?.name === 'MaaRoco');
    const globalHotkeyError = useAppStore((state) => state.globalHotkeyError);
  
    return (
-@@ -55,6 +56,7 @@ export function HotkeySection() {
-                 type="text"
-                 readOnly
-                 value={hotkeys.stopTasks}
-+                disabled={fixedStopHotkey}
-                 placeholder="F11"
-                 onKeyDown={(e) => {
-                   e.preventDefault();
-@@ -105,6 +107,7 @@ export function HotkeySection() {
-               </div>
+@@ -18,7 +20,9 @@ export function HotkeySection() {
+ 
+       <DesktopOnlyWrapper>
+         <div className="bg-bg-secondary rounded-xl p-4 border border-border space-y-4">
+-          <p className="text-xs text-text-muted">{t('settings.hotkeysHint')}</p>
++          <p className="text-xs text-text-muted">
++            {t(isMaaRoco ? 'settings.hotkeysMaaRocoHint' : 'settings.hotkeysHint')}
++          </p>
+ 
+           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+             {/* 开始任务快捷键 */}
+@@ -70,12 +74,14 @@ export function HotkeySection() {
              </div>
-             <SwitchButton
-+              disabled={fixedStopHotkey}
-               value={hotkeys.globalEnabled ?? false}
-               onChange={(v) => setHotkeys({ ...hotkeys, globalEnabled: v })}
-             />
+           </div>
+ 
+-          {hotkeys.startTasks === hotkeys.stopTasks && (
++          {sameTaskShortcut(hotkeys.startTasks, hotkeys.stopTasks) && (
+             <div className="flex items-center gap-2 text-xs text-warning">
+               <AlertCircle className="w-3 h-3" />
+               <span>
+-                {t('settings.hotkeysConflict')}
+-                {hotkeys.globalEnabled && ` (${t('settings.hotkeysGlobalOnlyStart')})`}
++                {t(isMaaRoco ? 'settings.hotkeysMaaRocoConflict' : 'settings.hotkeysConflict')}
++                {!isMaaRoco &&
++                  hotkeys.globalEnabled &&
++                  ` (${t('settings.hotkeysGlobalOnlyStart')})`}
+               </span>
+             </div>
+           )}
 diff --git a/src/components/settings/UpdateSection.tsx b/src/components/settings/UpdateSection.tsx
 index bd9aaf3..f415c67 100644
 --- a/src/components/settings/UpdateSection.tsx
@@ -3205,17 +3672,19 @@ index bd9aaf3..f415c67 100644
    }
  
 diff --git a/src/i18n/locales/en-US.ts b/src/i18n/locales/en-US.ts
-index 154e625..eb4dc2f 100644
+index 154e625..846f9ef 100644
 --- a/src/i18n/locales/en-US.ts
 +++ b/src/i18n/locales/en-US.ts
-@@ -1,4 +1,19 @@
+@@ -1,4 +1,21 @@
  export default {
 +  maaroco: {
 +    singleTab: 'Single task',
 +    queueTab: 'Task queue',
 +    clickToRun: 'Click a task name to run',
 +    singleHint:
-+      'Click a task to run it. Selecting another task stops the current task first. F11 stops tasks globally.',
++      'Click a task to run it. Selecting another task stops the current task first.',
++    globalStopHint: 'The global stop shortcut is {{combo}}.',
++    localStopHint: 'Press {{combo}} in the MaaRoco window to stop tasks.',
 +    dragFromDock: 'Drag tasks from the task panel to insert them at the drop position',
 +    errors: {
 +      gameWindowMissing: 'The Roco Kingdom World window was not found. Run Launch Game first.',
@@ -3228,18 +3697,37 @@ index 154e625..eb4dc2f 100644
    // Common
    common: {
      confirm: 'Confirm',
+@@ -93,12 +110,15 @@ export default {
+     hotkeysStopTasks: 'Stop Tasks Hotkey',
+     hotkeysHint:
+       'Effective only on the main screen, used to start/stop tasks of the current instance. Modifier combinations are supported (e.g. Ctrl+F10, Ctrl+Shift+F11); plain F5/F12 remain reserved by the system/browser.',
++    hotkeysMaaRocoHint:
++      'Click a field and press a key or a combination such as Ctrl+Shift+F11.',
+     hotkeysConflict: 'Start and stop hotkeys should not be the same. Please choose different keys.',
++    hotkeysMaaRocoConflict: 'When both actions use the same hotkey, stopping tasks takes priority.',
+     hotkeysGlobal: 'Global hotkeys',
+     hotkeysGlobalHint: 'Enable hotkeys when window is not focused',
+     hotkeysGlobalOnlyStart: 'only start works in global mode',
+     hotkeysGlobalConflict:
+-      'Hotkey {{combo}} is already taken, so global hotkeys are currently inactive. Please pick another key, or check whether another program or a duplicate instance is holding this combination.',
++      'Global hotkey {{combo}} is already in use. Choose a different combination.',
+     hotkeysGlobalRegisterFailed: 'Failed to register global hotkey {{combo}}: {{error}}',
+     minimizeToTray: 'Minimize to tray on close',
+     minimizeToTrayHint: 'Hide to system tray instead of exiting when clicking close button',
 diff --git a/src/i18n/locales/ja-JP.ts b/src/i18n/locales/ja-JP.ts
-index 15e63a1..e576b97 100644
+index 15e63a1..f63b811 100644
 --- a/src/i18n/locales/ja-JP.ts
 +++ b/src/i18n/locales/ja-JP.ts
-@@ -1,4 +1,20 @@
+@@ -1,4 +1,22 @@
  export default {
 +  maaroco: {
 +    singleTab: '単一タスク',
 +    queueTab: 'タスクキュー',
 +    clickToRun: 'タスク名をクリックして実行',
 +    singleHint:
-+      'タスク名をクリックすると実行します。別のタスクを選ぶと実行中のタスクを停止して切り替えます。F11 でグローバル停止。',
++      'タスク名をクリックすると実行します。別のタスクを選ぶと実行中のタスクを停止して切り替えます。',
++    globalStopHint: 'タスク停止のグローバルショートカットは {{combo}} です。',
++    localStopHint: 'MaaRoco のウィンドウで {{combo}} を押すとタスクを停止します。',
 +    dragFromDock: 'タスクパネルからドラッグしてドロップ位置に挿入します',
 +    errors: {
 +      gameWindowMissing:
@@ -3253,18 +3741,38 @@ index 15e63a1..e576b97 100644
    // 共通
    common: {
      confirm: '確定',
+@@ -92,13 +110,16 @@ export default {
+     hotkeysStopTasks: 'タスク停止ショートカット',
+     hotkeysHint:
+       'メイン画面でのみ有効です。現在のインスタンスのタスク開始 / 停止に使用します。Ctrl+F10 や Ctrl+Shift+F11 などの修飾キー付きの組み合わせもサポートします。F5 / F12 単体は引き続きシステム / ブラウザ用に予約されています。',
++    hotkeysMaaRocoHint:
++      '入力欄をクリックしてキーを押してください。Ctrl+Shift+F11 などの組み合わせにも対応しています。',
+     hotkeysConflict:
+       '開始と停止のショートカットは同じキーにしないでください。別のキーを選択してください。',
++    hotkeysMaaRocoConflict: '開始と停止が同じショートカットの場合、停止を優先します。',
+     hotkeysGlobal: 'グローバルショートカット',
+     hotkeysGlobalHint: 'ウィンドウ非アクティブ時もショートカットを有効にする',
+     hotkeysGlobalOnlyStart: 'グローバルモードでは開始のみ有効',
+     hotkeysGlobalConflict:
+-      'ショートカット {{combo}} は既に使用されているため、グローバルショートカットは現在無効です。別のキーに変更するか、他のプログラムや重複起動したインスタンスが占有していないか確認してください。',
++      'グローバルショートカット {{combo}} は既に使用されています。別のキーを選択してください。',
+     hotkeysGlobalRegisterFailed:
+       'グローバルショートカット {{combo}} の登録に失敗しました：{{error}}',
+     minimizeToTray: '閉じる時にトレイに最小化',
 diff --git a/src/i18n/locales/ko-KR.ts b/src/i18n/locales/ko-KR.ts
-index c3bee79..b6a623c 100644
+index c3bee79..e00c094 100644
 --- a/src/i18n/locales/ko-KR.ts
 +++ b/src/i18n/locales/ko-KR.ts
-@@ -1,4 +1,20 @@
+@@ -1,4 +1,22 @@
  export default {
 +  maaroco: {
 +    singleTab: '단일 작업',
 +    queueTab: '작업 대기열',
 +    clickToRun: '작업 이름을 클릭하여 실행',
 +    singleHint:
-+      '작업 이름을 클릭하면 실행합니다. 다른 작업을 선택하면 현재 작업을 중지한 후 전환합니다. F11 키로 전역 중지합니다.',
++      '작업 이름을 클릭하면 실행합니다. 다른 작업을 선택하면 현재 작업을 중지한 후 전환합니다.',
++    globalStopHint: '전역 작업 중지 단축키는 {{combo}}입니다.',
++    localStopHint: 'MaaRoco 창에서 {{combo}}를 눌러 작업을 중지합니다.',
 +    dragFromDock: '작업 패널에서 끌어 놓은 위치에 작업을 삽입합니다',
 +    errors: {
 +      gameWindowMissing:
@@ -3278,17 +3786,35 @@ index c3bee79..b6a623c 100644
    // 공통
    common: {
      confirm: '확인',
+@@ -92,12 +110,14 @@ export default {
+     hotkeysStopTasks: '작업 중지 단축키',
+     hotkeysHint:
+       '메인 화면에서만 동작하며, 현재 인스턴스의 작업 시작 / 중지에 사용됩니다. Ctrl+F10, Ctrl+Shift+F11 과 같은 조합키도 지원합니다. F5 / F12 단독 키는 계속해서 시스템 / 브라우저용으로 예약됩니다.',
++    hotkeysMaaRocoHint: '입력란을 클릭하고 키를 누르세요. Ctrl+Shift+F11 같은 조합도 지원합니다.',
+     hotkeysConflict: '시작과 중지 단축키는 서로 다른 키여야 합니다. 다른 키를 선택해 주세요.',
++    hotkeysMaaRocoConflict: '시작과 중지에 같은 단축키를 지정하면 중지가 우선합니다.',
+     hotkeysGlobal: '전역 단축키',
+     hotkeysGlobalHint: '창이 비활성화되어도 단축키 사용',
+     hotkeysGlobalOnlyStart: '전역 모드에서는 시작만 작동',
+     hotkeysGlobalConflict:
+-      '단축키 {{combo}}이(가) 이미 사용 중이어서 전역 단축키가 현재 작동하지 않습니다. 다른 키로 변경하거나, 다른 프로그램 또는 중복 실행된 인스턴스가 해당 조합을 사용하고 있는지 확인해 주세요.',
++      '전역 단축키 {{combo}}를 이미 사용 중입니다. 다른 조합을 선택하세요.',
+     hotkeysGlobalRegisterFailed: '전역 단축키 {{combo}} 등록 실패: {{error}}',
+     minimizeToTray: '닫을 때 트레이로 최소화',
+     minimizeToTrayHint: '닫기 버튼을 클릭하면 종료하지 않고 시스템 트레이에 숨깁니다',
 diff --git a/src/i18n/locales/zh-CN.ts b/src/i18n/locales/zh-CN.ts
-index 3dca5fc..dd72bc3 100644
+index 3dca5fc..a198f77 100644
 --- a/src/i18n/locales/zh-CN.ts
 +++ b/src/i18n/locales/zh-CN.ts
-@@ -1,4 +1,17 @@
+@@ -1,4 +1,19 @@
  export default {
 +  maaroco: {
 +    singleTab: '单任务',
 +    queueTab: '任务队列',
 +    clickToRun: '点击任务名称即可运行',
-+    singleHint: '点击任务名称立即运行；点击其他任务会先停止当前任务再切换。F11 全局停止。',
++    singleHint: '点击任务名称立即运行。点击其他任务会先停止当前任务再切换。',
++    globalStopHint: '全局停止快捷键为 {{combo}}。',
++    localStopHint: '在 MaaRoco 窗口中按 {{combo}} 停止任务。',
 +    dragFromDock: '从全部任务面板拖入任务，可在指定位置插入',
 +    errors: {
 +      gameWindowMissing: '未找到洛克王国世界窗口，请先运行启动游戏任务。',
@@ -3300,17 +3826,35 @@ index 3dca5fc..dd72bc3 100644
    // 通用
    common: {
      confirm: '确定',
+@@ -93,12 +108,14 @@ export default {
+     hotkeysStopTasks: '结束任务快捷键',
+     hotkeysHint:
+       '仅在主界面中生效，用于开始 / 结束当前实例的任务。支持组合键（如 Ctrl+F10、Ctrl+Shift+F11），纯 F5/F12 仍保留为系统/浏览器快捷键。',
++    hotkeysMaaRocoHint: '点击输入框后按下所需按键。支持组合键，例如 Ctrl+Shift+F11。',
+     hotkeysConflict: '开始和结束快捷键不应相同，请选择不同的按键',
++    hotkeysMaaRocoConflict: '开始和结束使用了同一个快捷键，将优先停止任务。',
+     hotkeysGlobal: '全局快捷键',
+     hotkeysGlobalHint: '开启后窗口失焦时也能使用快捷键',
+     hotkeysGlobalOnlyStart: '全局模式下仅开始生效',
+     hotkeysGlobalConflict:
+-      '快捷键 {{combo}} 已被占用，全局快捷键当前未生效。请更换按键，或检查是否有其他程序 / 重复运行的实例占用该组合键。',
++      '全局快捷键 {{combo}} 已被占用。请选择其他按键。',
+     hotkeysGlobalRegisterFailed: '全局快捷键 {{combo}} 注册失败：{{error}}',
+     minimizeToTray: '关闭时最小化到托盘',
+     minimizeToTrayHint: '点击关闭按钮时隐藏到系统托盘而非退出程序',
 diff --git a/src/i18n/locales/zh-TW.ts b/src/i18n/locales/zh-TW.ts
-index f73ab27..b11bd7d 100644
+index f73ab27..be3a1be 100644
 --- a/src/i18n/locales/zh-TW.ts
 +++ b/src/i18n/locales/zh-TW.ts
-@@ -1,4 +1,17 @@
+@@ -1,4 +1,19 @@
  export default {
 +  maaroco: {
 +    singleTab: '單任務',
 +    queueTab: '任務佇列',
 +    clickToRun: '點擊任務名稱即可執行',
-+    singleHint: '點擊任務名稱立即執行；點擊其他任務會先停止目前任務再切換。F11 全域停止。',
++    singleHint: '點擊任務名稱立即執行。點擊其他任務會先停止目前任務再切換。',
++    globalStopHint: '全域停止快捷鍵為 {{combo}}。',
++    localStopHint: '在 MaaRoco 視窗中按 {{combo}} 停止任務。',
 +    dragFromDock: '從全部任務面板拖入任務，可在指定位置插入',
 +    errors: {
 +      gameWindowMissing: '找不到洛克王國世界視窗，請先執行啟動遊戲任務。',
@@ -3322,6 +3866,22 @@ index f73ab27..b11bd7d 100644
    // 通用
    common: {
      confirm: '確定',
+@@ -92,12 +107,14 @@ export default {
+     hotkeysStopTasks: '結束任務快捷鍵',
+     hotkeysHint:
+       '僅在主畫面中生效，用於開始 / 結束當前執行個體的任務。支援組合鍵（例如 Ctrl+F10、Ctrl+Shift+F11），純 F5/F12 仍保留給系統 / 瀏覽器快捷鍵。',
++    hotkeysMaaRocoHint: '點擊輸入框後按下所需按鍵。支援組合鍵，例如 Ctrl+Shift+F11。',
+     hotkeysConflict: '開始與結束快捷鍵不應相同，請選擇不同的按鍵',
++    hotkeysMaaRocoConflict: '開始與結束使用了同一個快捷鍵，將優先停止任務。',
+     hotkeysGlobal: '全域快捷鍵',
+     hotkeysGlobalHint: '開啟後視窗失焦時也能使用快捷鍵',
+     hotkeysGlobalOnlyStart: '全域模式下僅開始生效',
+     hotkeysGlobalConflict:
+-      '快捷鍵 {{combo}} 已被佔用，全域快捷鍵目前未生效。請更換按鍵，或檢查是否有其他程式 / 重複執行的實例佔用該組合鍵。',
++      '全域快捷鍵 {{combo}} 已被佔用。請選擇其他按鍵。',
+     hotkeysGlobalRegisterFailed: '全域快捷鍵 {{combo}} 註冊失敗：{{error}}',
+     minimizeToTray: '關閉時最小化到托盤',
+     minimizeToTrayHint: '點選關閉按鈕時隱藏到系統托盤而非退出程式',
 diff --git a/src/services/maaService.ts b/src/services/maaService.ts
 index 62be25e..276b793 100644
 --- a/src/services/maaService.ts
@@ -3456,10 +4016,18 @@ index b98f555..07c0879 100644
    if (isDownloading) {
      log.info('正在下载更新，跳过检查更新');
 diff --git a/src/stores/appStore.ts b/src/stores/appStore.ts
-index c90b581..e4d59ef 100644
+index c90b581..1842b5d 100644
 --- a/src/stores/appStore.ts
 +++ b/src/stores/appStore.ts
-@@ -76,6 +76,7 @@ import {
+@@ -21,6 +21,7 @@ import {
+   clampAddTaskPanelHeight,
+   DEFAULT_MAX_LOGS_PER_INSTANCE,
+   defaultAddTaskPanelHeight,
++  defaultHotkeySettings,
+   defaultMirrorChyanSettings,
+   defaultScreenshotFrameRate,
+   defaultWindowSize,
+@@ -76,6 +77,7 @@ import {
  } from './helpers';
  import { persistRuntimeLogs } from '@/utils/runtimeLogPersistence';
  import { cacheTaskEnabledForController } from '@/utils/taskControllerCache';
@@ -3467,27 +4035,19 @@ index c90b581..e4d59ef 100644
  // 从独立模块导入类型和辅助函数
  import type { AppState, LogEntry, TaskRunStatus } from './types';
  
-@@ -347,7 +348,18 @@ export const useAppStore = create<AppState>()(
-       startTasks: 'F10',
-       stopTasks: 'F11',
+@@ -343,10 +345,7 @@ export const useAppStore = create<AppState>()(
      },
--    setHotkeys: (hotkeys) => set({ hotkeys }),
-+    setHotkeys: (hotkeys) =>
-+      set({
-+        hotkeys:
-+          get().projectInterface?.name === 'MaaRoco'
-+            ? {
-+                ...hotkeys,
-+                startTasks: hotkeys.startTasks === 'F11' ? 'F10' : hotkeys.startTasks,
-+                stopTasks: 'F11',
-+                globalEnabled: true,
-+              }
-+            : hotkeys,
-+      }),
+ 
+     // 快捷键设置（默认：F10 开始任务，F11 结束任务）
+-    hotkeys: {
+-      startTasks: 'F10',
+-      stopTasks: 'F11',
+-    },
++    hotkeys: defaultHotkeySettings,
+     setHotkeys: (hotkeys) => set({ hotkeys }),
  
      // 全局快捷键注册失败信息（不落盘，仅本次运行）
-     globalHotkeyError: null,
-@@ -475,6 +487,7 @@ export const useAppStore = create<AppState>()(
+@@ -475,6 +474,7 @@ export const useAppStore = create<AppState>()(
      },
  
      removeInstance: (id) => {
@@ -3495,7 +4055,7 @@ index c90b581..e4d59ef 100644
        get().clearControllerRuntimeState(id);
  
        set((state) => {
-@@ -555,7 +568,9 @@ export const useAppStore = create<AppState>()(
+@@ -555,7 +555,9 @@ export const useAppStore = create<AppState>()(
  
      renameInstance: (id, newName) =>
        set((state) => ({
@@ -3506,7 +4066,7 @@ index c90b581..e4d59ef 100644
        })),
  
      reorderInstances: (oldIndex, newIndex) =>
-@@ -599,9 +614,12 @@ export const useAppStore = create<AppState>()(
+@@ -599,9 +601,12 @@ export const useAppStore = create<AppState>()(
              ? {
                  ...i,
                  // prepend: pretask 等前置任务固定置于列表顶部
@@ -3522,7 +4082,7 @@ index c90b581..e4d59ef 100644
                }
              : i,
          ),
-@@ -1127,6 +1145,7 @@ export const useAppStore = create<AppState>()(
+@@ -1127,6 +1132,7 @@ export const useAppStore = create<AppState>()(
  
        const newInstance: Instance = {
          ...sourceInstance,
@@ -3530,7 +4090,7 @@ index c90b581..e4d59ef 100644
          id: newId,
          name: `${sourceInstance.name}${i18n.t('common.copySuffix')}`,
          selectedTasks: sourceInstance.selectedTasks.map((t) => ({
-@@ -1371,6 +1390,7 @@ export const useAppStore = create<AppState>()(
+@@ -1371,6 +1377,7 @@ export const useAppStore = create<AppState>()(
          return {
            id: inst.id,
            name: inst.name,
@@ -3538,7 +4098,7 @@ index c90b581..e4d59ef 100644
            controllerId: inst.controllerId,
            resourceId: inst.resourceId,
            controllerName: inst.controllerName,
-@@ -1383,6 +1403,33 @@ export const useAppStore = create<AppState>()(
+@@ -1383,6 +1390,33 @@ export const useAppStore = create<AppState>()(
          };
        });
  
@@ -3572,7 +4132,7 @@ index c90b581..e4d59ef 100644
        // 恢复选中的控制器和资源状态，同时校验它们在当前 interface 中是否仍然存在
        const validControllerNames = new Set(pi?.controller.map((c) => c.name) || []);
        const validResourceNames = new Set(pi?.resource.map((r) => r.name) || []);
-@@ -1505,7 +1552,9 @@ export const useAppStore = create<AppState>()(
+@@ -1505,7 +1539,9 @@ export const useAppStore = create<AppState>()(
          connectionPanelExpanded:
            localLayout?.connectionPanelExpanded ?? config.settings.connectionPanelExpanded ?? true,
          screenshotPanelExpanded:
@@ -3583,7 +4143,7 @@ index c90b581..e4d59ef 100644
          screenshotFrameRate:
            localLayout?.screenshotFrameRate ??
            config.settings.screenshotFrameRate ??
-@@ -1522,11 +1571,21 @@ export const useAppStore = create<AppState>()(
+@@ -1522,11 +1558,15 @@ export const useAppStore = create<AppState>()(
          minimizeToTray: config.settings.minimizeToTray ?? false,
          onboardingCompleted: config.settings.onboardingCompleted ?? false,
          preActionConnectDelaySec: config.settings.preActionConnectDelaySec ?? 5,
@@ -3592,25 +4152,19 @@ index c90b581..e4d59ef 100644
 -          stopTasks: 'F11',
 -          globalEnabled: false,
 -        },
-+        hotkeys:
-+          pi?.name === 'MaaRoco'
-+            ? {
-+                startTasks:
-+                  config.settings.hotkeys?.startTasks === 'F11'
-+                    ? 'F10'
-+                    : config.settings.hotkeys?.startTasks || 'F10',
-+                stopTasks: 'F11',
-+                globalEnabled: true,
-+              }
-+            : (config.settings.hotkeys ?? {
-+                startTasks: 'F10',
-+                stopTasks: 'F11',
-+                globalEnabled: false,
-+              }),
++        hotkeys: (() => {
++          const { startTasks, stopTasks, globalEnabled } =
++            config.settings.hotkeys ?? defaultHotkeySettings;
++          return {
++            startTasks: typeof startTasks === 'string' && startTasks ? startTasks : defaultHotkeySettings.startTasks,
++            stopTasks: typeof stopTasks === 'string' && stopTasks ? stopTasks : defaultHotkeySettings.stopTasks,
++            globalEnabled: typeof globalEnabled === 'boolean' ? globalEnabled : pi?.name === 'MaaRoco',
++          };
++        })(),
          recentlyClosed: (config.recentlyClosed || []).map((rc) => ({
            ...rc,
            tasks: rc.tasks.map((t) =>
-@@ -2421,6 +2480,7 @@ function generateConfig(): MxuConfig {
+@@ -2421,6 +2461,7 @@ function generateConfig(): MxuConfig {
      instances: state.instances.map((inst) => ({
        id: inst.id,
        name: inst.name,
@@ -3815,6 +4369,105 @@ index 0000000..3df126f
 +): number {
 +  const next = cards.find((card) => clientY < card.top + card.height / 2);
 +  return next ? next.index : taskCount;
++}
+diff --git a/src/utils/taskHotkeys.ts b/src/utils/taskHotkeys.ts
+new file mode 100644
+index 0000000..a4f6dc8
+--- /dev/null
++++ b/src/utils/taskHotkeys.ts
+@@ -0,0 +1,93 @@
++type TaskShortcutAction = 'start' | 'stop';
++
++export interface TaskShortcut {
++  action: TaskShortcutAction;
++  combo: string;
++}
++
++interface ShortcutError {
++  combo: string;
++  conflict: boolean;
++  message: string;
++}
++
++type ShortcutPlugin = Pick<
++  typeof import('@tauri-apps/plugin-global-shortcut'),
++  'register' | 'unregister'
++>;
++
++export const taskShortcutName = (combo: string) =>
++  combo
++    .replace(/^Ctrl\+/i, 'CommandOrControl+')
++    .replace(/ $/, 'Space');
++
++export const sameTaskShortcut = (first: string, second: string) =>
++  taskShortcutName(first).toUpperCase() === taskShortcutName(second).toUpperCase();
++
++export function taskShortcuts(start: string, stop: string, stopFirst: boolean): TaskShortcut[] {
++  const startShortcut: TaskShortcut = { action: 'start', combo: start };
++  const stopShortcut: TaskShortcut = { action: 'stop', combo: stop };
++  const ordered = stopFirst ? [stopShortcut, startShortcut] : [startShortcut, stopShortcut];
++  return sameTaskShortcut(start, stop) ? ordered.slice(0, 1) : ordered;
++}
++
++export function createTaskShortcutRegistrar(
++  load: () => Promise<ShortcutPlugin>,
++  onCleanupError: (error: unknown) => void,
++) {
++  let queue = Promise.resolve();
++  const enqueue = (op: () => Promise<void>) => {
++    queue = queue.then(op).catch(onCleanupError);
++  };
++
++  return (
++    shortcuts: TaskShortcut[],
++    onPress: (shortcut: TaskShortcut) => void,
++    onUpdate: (registered: ReadonlySet<string>, error: ShortcutError | null) => void,
++  ) => {
++    let cancelled = false;
++    let plugin: ShortcutPlugin | undefined;
++    const registered = new Set<string>();
++    const update = (error: ShortcutError | null) => {
++      if (!cancelled) onUpdate(new Set(registered), error);
++    };
++
++    enqueue(async () => {
++      if (cancelled || shortcuts.length === 0) return;
++      try {
++        plugin = await load();
++      } catch (error) {
++        update({ combo: shortcuts[0].combo, conflict: false, message: String(error) });
++        return;
++      }
++
++      let firstError: ShortcutError | null = null;
++      for (const shortcut of shortcuts) {
++        if (cancelled) break;
++        const name = taskShortcutName(shortcut.combo);
++        try {
++          await plugin.register(name, (event) => {
++            if (!cancelled && event.state === 'Pressed') onPress(shortcut);
++          });
++          registered.add(name);
++        } catch (error) {
++          const message = error instanceof Error ? error.message : String(error);
++          firstError ??= {
++            combo: shortcut.combo,
++            conflict: /already registered/i.test(message),
++            message,
++          };
++        }
++      }
++      update(firstError);
++    });
++
++    return () => {
++      cancelled = true;
++      // Release this effect's shortcuts before registering its replacement.
++      enqueue(async () => {
++        if (registered.size > 0) await plugin?.unregister([...registered]);
++      });
++    };
++  };
 +}
 diff --git a/src/utils/useMaaCallbackLogger.ts b/src/utils/useMaaCallbackLogger.ts
 index 7a063a3..5fc22a7 100644
@@ -4114,4 +4767,89 @@ index 0000000..c4961ac
 +    'single',
 +  );
 +  assert.equal(resolveCallbackInstanceId(undefined, null, instances, {}, 42), null);
++});
+diff --git a/tests/taskHotkeys.test.ts b/tests/taskHotkeys.test.ts
+new file mode 100644
+index 0000000..a0e8db6
+--- /dev/null
++++ b/tests/taskHotkeys.test.ts
+@@ -0,0 +1,79 @@
++import assert from 'node:assert/strict';
++import { setImmediate } from 'node:timers/promises';
++import test from 'node:test';
++import { createTaskShortcutRegistrar, taskShortcuts } from '../src/utils/taskHotkeys.ts';
++
++test('MaaRoco gives stop priority to a shared shortcut', () => {
++  assert.deepEqual(taskShortcuts('F11', 'F11', true), [{ action: 'stop', combo: 'F11' }]);
++  assert.deepEqual(taskShortcuts('F11', 'F11', false), [{ action: 'start', combo: 'F11' }]);
++});
++
++test('an occupied stop key does not block global start', async () => {
++  const registered: string[] = [];
++  const errors: (string | undefined)[] = [];
++  const register = createTaskShortcutRegistrar(
++    async () => ({
++      register: async (name) => {
++        if (name === 'F11') throw new Error('HotKey already registered');
++        registered.push(String(name));
++      },
++      unregister: async () => {},
++    }),
++    assert.fail,
++  );
++  const dispose = register(taskShortcuts('F10', 'F11', true), () => {}, (_, error) => {
++    if (error) assert.equal(error.conflict, true);
++    errors.push(error?.combo);
++  });
++  await setImmediate();
++  assert.deepEqual(registered, ['F10']);
++  assert.deepEqual(errors, ['F11']);
++  dispose();
++});
++
++test('changing the shortcut waits for in-flight registration and cleanup', async () => {
++  const owned = new Set<string>();
++  const history: string[] = [];
++  let releaseOldRegister!: () => void;
++  const oldRegister = new Promise<void>((resolve) => { releaseOldRegister = resolve; });
++  const updates: string[][] = [];
++  const register = createTaskShortcutRegistrar(
++    async () => ({
++      register: async (input) => {
++        const name = String(input);
++        history.push(`register ${name}`);
++        assert.equal(owned.has(name), false);
++        if (name === 'F11') await oldRegister;
++        owned.add(name);
++      },
++      unregister: async (input) => {
++        for (const name of Array.isArray(input) ? input : [input]) {
++          history.push(`unregister ${name}`);
++          assert.equal(owned.delete(name), true);
++        }
++      },
++    }),
++    assert.fail,
++  );
++  const disposeOld = register(taskShortcuts('F10', 'F11', true), () => {}, (keys) => {
++    updates.push([...keys]);
++  });
++  await setImmediate();
++  disposeOld();
++  const disposeNew = register(taskShortcuts('F10', 'Ctrl+F9', true), () => {}, (keys, error) => {
++    assert.equal(error, null);
++    updates.push([...keys]);
++  });
++  releaseOldRegister();
++  await setImmediate();
++  assert.deepEqual(history, [
++    'register F11',
++    'unregister F11',
++    'register CommandOrControl+F9',
++    'register F10',
++  ]);
++  assert.deepEqual(updates.at(-1), ['CommandOrControl+F9', 'F10']);
++  disposeNew();
++  await setImmediate();
++  assert.equal(owned.size, 0);
 +});
