@@ -87,6 +87,32 @@ class ResumeReleaseTest(unittest.TestCase):
         mirror.api.assert_not_called()
 
 
+class UploadRetryTest(unittest.TestCase):
+    def test_write_timeout_retries_or_resumes_existing_upload(self):
+        import requests
+
+        for remote_saved in (False, True):
+            with self.subTest(remote_saved=remote_saved), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "app.zip"
+                path.write_bytes(b"test")
+                mirror = mock_mirror()
+                mirror.upload = sync_gitee.Mirror.upload.__get__(mirror)
+                mirror.http = Mock(exceptions=requests.exceptions)
+                mirror.api_url = "https://gitee.com/api"
+                mirror.headers = {}
+                mirror.token = "secret"
+                uploaded = {"name": path.name, "size": 4}
+                mirror.attachments.return_value = [uploaded] if remote_saved else []
+                mirror.http.post.side_effect = [
+                    requests.exceptions.ConnectionError("The write operation timed out"),
+                    Mock(ok=True, json=Mock(return_value=uploaded)),
+                ]
+                with patch.object(sync_gitee.time, "sleep"):
+                    self.assertEqual(mirror.upload(42, path, []), uploaded)
+                self.assertEqual(mirror.http.post.call_count, 1 if remote_saved else 2)
+                mirror.attachments.assert_called_once_with(42)
+
+
 class RetentionTest(unittest.TestCase):
     def test_keeps_latest_stable_and_preview_by_publication_date(self):
         releases = [

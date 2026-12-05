@@ -52,9 +52,14 @@ int main(int argc, char **argv)
         const char *files[] = {"pipeline/LaunchGame.json",
                                "image/wegame_start_button.png",
                                "image/wegame_source_qq.png",
+                               "image/wegame_source_qq_compact.png",
                                "image/wegame_source_wechat.png",
+                               "image/wegame_source_wechat_compact.png",
                                "image/wegame_source_menu_wechat.png",
-                               "image/game_enter_world_button.png"};
+                               "image/wegame_source_menu_wechat_compact.png",
+                               "image/game_enter_world_button.png",
+                               "image/game_world_chat.png",
+                               "image/game_world_menu.png"};
         for (const auto *file : files)
         {
             auto path = std::filesystem::path("resource") / file;
@@ -83,22 +88,24 @@ int main(int argc, char **argv)
         std::string logs = "./debug";
         MaaGlobalSetOption(MaaGlobalOption_LogDir, logs.data(), logs.size());
         auto id = MaaTaskerPostTask(cleanup.t, entry.c_str(), "{}");
+        if (id == MaaInvalidId)
+            return 6;
         log("LaunchGameRunner", "starting entry=" + entry);
         auto input = GetStdHandle(STD_INPUT_HANDLE);
         while (true)
         {
-            auto status = MaaTaskerStatus(cleanup.t, id);
-            if (status == MaaStatus_Succeeded)
-                return 0;
-            if (status == MaaStatus_Failed || status == MaaStatus_Invalid)
-                return 6;
             DWORD available = 0;
             bool closed = !PeekNamedPipe(input, nullptr, 0, nullptr, &available, nullptr);
             if (closed || available || !IsWindow(hwnd))
             {
                 log("LaunchGameRunner", "parent stopped or window closed");
-                return 0;
+                return 9;
             }
+            auto status = MaaTaskerStatus(cleanup.t, id);
+            if (status == MaaStatus_Succeeded)
+                return 0;
+            if (status == MaaStatus_Failed || status == MaaStatus_Invalid)
+                return 6;
             sleep(100);
         }
     }

@@ -25,10 +25,18 @@ index 2c42e3c..037cdb9 100644
              match std::fs::read_to_string(&config_path) {
                  Ok(content) => {
 diff --git a/src-tauri/src/commands/download.rs b/src-tauri/src/commands/download.rs
-index 3a41764..b1961c7 100644
+index 3a41764..98c7fb4 100644
 --- a/src-tauri/src/commands/download.rs
 +++ b/src-tauri/src/commands/download.rs
-@@ -59,6 +59,144 @@ static DOWNLOAD_CANCELLED: AtomicBool = AtomicBool::new(false);
+@@ -10,6 +10,7 @@ use std::sync::Arc;
+ use tauri::Emitter;
+
+ use super::types::GitHubRelease;
++use sha2::{Digest, Sha256};
+ use reqwest::header::{ACCEPT, AUTHORIZATION, USER_AGENT};
+
+ use super::types::{DownloadProgressEvent, DownloadResult};
+@@ -59,6 +60,138 @@ static DOWNLOAD_CANCELLED: AtomicBool = AtomicBool::new(false);
  /// 当前下载的 session ID，用于区分不同的下载任务
  static CURRENT_DOWNLOAD_SESSION: AtomicU64 = AtomicU64::new(0);
  
@@ -59,13 +67,7 @@ index 3a41764..b1961c7 100644
 +
 +        // Canonical vN.N.N tags exclude previews, build metadata and leading zeros.
 +        // Versions below 1.0 are published MaaRoco releases as well.
-+        let version = semver::Version::parse(self.release.tag_name.strip_prefix('v')?).ok()?;
-+        if !version.pre.is_empty()
-+            || !version.build.is_empty()
-+            || self.release.tag_name != format!("v{}", version)
-+        {
-+            return None;
-+        }
++        let version = stable_maaroco_version(&self.release.tag_name)?;
 +
 +        let asset_name = format!("MaaRoco-win-x86_64-{}.zip", self.release.tag_name);
 +        self.release
@@ -173,7 +175,7 @@ index 3a41764..b1961c7 100644
  /// 根据版本号获取 GitHub Release URL
  ///
  /// 使用 GitHub API 获取指定版本的 Release 信息，支持使用 GitHub PAT 和代理
-@@ -99,19 +237,11 @@ pub async fn get_github_release_by_version(
+@@ -99,19 +232,11 @@ pub async fn get_github_release_by_version(
          .build()
          .map_err(|e| format!("创建 HTTP 客户端失败: {}", e))?;
  
@@ -196,10 +198,485 @@ index 3a41764..b1961c7 100644
          .send()
          .await
          .map_err(|e| format!("请求失败: {}", e))?;
-@@ -579,3 +709,151 @@ fn parse_content_disposition(header: &str) -> Option<String> {
+@@ -144,6 +269,156 @@ pub async fn get_github_release_by_version(
+     Ok(None)
+ }
+
++
++const GITEE_RELEASES: &str = "https://gitee.com/api/v5/repos/tortes/maa-roco/releases";
++const GITEE_DOWNLOADS: &str = "https://gitee.com/tortes/maa-roco/releases/download";
++const GITEE_CHECKSUMS: &str = "SHA256SUMS-Gitee.txt";
++
++#[derive(serde::Deserialize)]
++struct GiteeRelease {
++    tag_name: String,
++    body: Option<String>,
++    prerelease: bool,
++    assets: Vec<GiteeAsset>,
++}
++
++#[derive(serde::Deserialize)]
++struct GiteeAsset {
++    name: String,
++    browser_download_url: String,
++}
++
++struct DownloadPackage {
++    urls: Vec<String>,
++    filename: Option<String>,
++    sha256: Option<String>,
++}
++
++fn stable_maaroco_version(tag: &str) -> Option<semver::Version> {
++    let version = semver::Version::parse(tag.strip_prefix('v')?).ok()?;
++    (version.pre.is_empty() && version.build.is_empty() && tag == format!("v{version}"))
++        .then_some(version)
++}
++
++impl GiteeRelease {
++    fn asset_url(&self, name: &str) -> Option<String> {
++        let expected = format!("{GITEE_DOWNLOADS}/{}/{name}", self.tag_name);
++        self.assets
++            .iter()
++            .any(|asset| asset.name == name && asset.browser_download_url == expected)
++            .then_some(expected)
++    }
++
++    fn package(&self) -> Option<DownloadPackage> {
++        stable_maaroco_version(&self.tag_name)?;
++        if self.prerelease {
++            return None;
++        }
++        self.asset_url(GITEE_CHECKSUMS)?;
++        let name = format!("MaaRoco-win-x86_64-{}.zip", self.tag_name);
++        let urls = if let Some(url) = self.asset_url(&name) {
++            vec![url]
++        } else {
++            let prefix = format!("{name}.");
++            let count = self.assets.iter().filter(|asset| asset.name.starts_with(&prefix)).count();
++            if !(2..=999).contains(&count) {
++                return None;
++            }
++            (1..=count)
++                .map(|index| self.asset_url(&format!("{name}.{index:03}")))
++                .collect::<Option<Vec<_>>>()?
++        };
++        Some(DownloadPackage { urls, filename: Some(name), sha256: None })
++    }
++}
++
++fn gitee_download_client() -> Result<reqwest::Client, String> {
++    reqwest::Client::builder()
++        .user_agent(build_user_agent())
++        .timeout(std::time::Duration::from_secs(1800))
++        .connect_timeout(std::time::Duration::from_secs(10))
++        .read_timeout(std::time::Duration::from_secs(25))
++        .build()
++        .map_err(|error| error.to_string())
++}
++
++#[tauri::command]
++pub async fn get_maaroco_gitee_release() -> Result<Option<GitHubRelease>, String> {
++    let response = gitee_download_client()?
++        .get(GITEE_RELEASES)
++        .query(&[("per_page", 100)])
++        .timeout(std::time::Duration::from_secs(10))
++        .send()
++        .await
++        .and_then(reqwest::Response::error_for_status)
++        .map_err(|error| error.to_string())?;
++    let releases: Vec<GiteeRelease> = response.json().await.map_err(|error| error.to_string())?;
++    let latest = releases
++        .into_iter()
++        .filter_map(|release| {
++            let version = stable_maaroco_version(&release.tag_name)?;
++            let package = release.package()?;
++            Some((version, release, package))
++        })
++        .max_by(|left, right| left.0.cmp(&right.0));
++    Ok(latest.map(|(_, release, package)| GitHubRelease {
++        name: release.tag_name.clone(),
++        tag_name: release.tag_name,
++        body: release.body,
++        prerelease: false,
++        assets: vec![super::types::GitHubAsset {
++            name: package.filename.unwrap_or_default(),
++            browser_download_url: package.urls[0].clone(),
++            size: 0, // Gitee's public release response omits the attachment size.
++            digest: None,
++        }],
++    }))
++}
++
++async fn gitee_package(client: &reqwest::Client, tag: &str) -> Result<DownloadPackage, String> {
++    stable_maaroco_version(tag).ok_or_else(|| "无效的 MaaRoco 正式版本号".to_string())?;
++    let release: GiteeRelease = client
++        .get(format!("{GITEE_RELEASES}/tags/{tag}"))
++        .timeout(std::time::Duration::from_secs(10))
++        .send()
++        .await
++        .and_then(reqwest::Response::error_for_status)
++        .map_err(|error| error.to_string())?
++        .json()
++        .await
++        .map_err(|error| error.to_string())?;
++    if release.tag_name != tag {
++        return Err(format!("Gitee 返回的版本与 {tag} 不一致"));
++    }
++    let mut package = release.package().ok_or_else(|| format!("Gitee 尚无完整的 {tag} 安装包"))?;
++    let manifest = client.get(format!("{GITEE_DOWNLOADS}/{tag}/{GITEE_CHECKSUMS}"))
++        .timeout(std::time::Duration::from_secs(10))
++        .send()
++        .await
++        .and_then(reqwest::Response::error_for_status)
++        .map_err(|error| error.to_string())?
++        .text()
++        .await
++        .map_err(|error| error.to_string())?;
++    let filename = package.filename.as_deref().unwrap_or_default();
++    package.sha256 = Some(manifest_checksum(&manifest, filename)
++        .ok_or_else(|| format!("Gitee 缺少 {filename} 的 SHA-256 校验值"))?);
++    Ok(package)
++}
++
++fn manifest_checksum(manifest: &str, filename: &str) -> Option<String> {
++    manifest.lines().find_map(|line| {
++        let (hash, name) = line.split_once("  ")?;
++        (name.trim_end() == filename && hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
++            .then(|| hash.to_ascii_lowercase())
++    })
++}
++
++fn download_was_cancelled(session_id: u64) -> bool {
++    DOWNLOAD_CANCELLED.load(Ordering::SeqCst)
++        || CURRENT_DOWNLOAD_SESSION.load(Ordering::SeqCst) != session_id
++}
++
+ /// 流式下载文件，支持进度回调和取消
+ ///
+ /// 使用 reqwest 进行流式下载，直接写入文件而不经过内存缓冲，
+@@ -159,19 +434,72 @@ pub async fn download_file(
+     save_path: String,
+     total_size: Option<u64>,
+     proxy_url: Option<String>,
++    maaroco_version: Option<String>,
++    sha256: Option<String>,
++) -> Result<DownloadResult, String> {
++    let session_id = CURRENT_DOWNLOAD_SESSION.fetch_add(1, Ordering::SeqCst) + 1;
++    DOWNLOAD_CANCELLED.store(false, Ordering::SeqCst);
++
++    let from_gitee = maaroco_version.is_some() && url.starts_with(GITEE_DOWNLOADS);
++    let mut github_error = None;
++    if !from_gitee {
++        let primary = async {
++            let mut builder = reqwest::Client::builder()
++                .user_agent(build_user_agent())
++                .timeout(std::time::Duration::from_secs(1800))
++                .connect_timeout(std::time::Duration::from_secs(10));
++            if maaroco_version.is_some() {
++                builder = builder.read_timeout(std::time::Duration::from_secs(25));
++            }
++            if let Some(proxy) = proxy_url.filter(|proxy| !proxy.is_empty()) {
++                builder = builder.proxy(reqwest::Proxy::all(proxy).map_err(|error| error.to_string())?);
++            }
++            let client = builder.build().map_err(|error| error.to_string())?;
++            let package = DownloadPackage { urls: vec![url], filename: None, sha256: sha256.clone() };
++            download_package(&app, &client, package, &save_path, total_size, session_id).await
++        }.await;
++        match primary {
++            Ok(result) => return Ok(result),
++            Err(error) if maaroco_version.is_some() && !download_was_cancelled(session_id) => {
++                warn!("GitHub 更新包下载失败，尝试从 Gitee 获取同版本: {error}");
++                github_error = Some(error);
++            }
++            Err(error) => return Err(error),
++        }
++    }
++    let version = maaroco_version.ok_or_else(|| "缺少 MaaRoco 版本号".to_string())?;
++    let result = async {
++        let client = gitee_download_client()?;
++        let package = gitee_package(&client, &version).await?;
++        if sha256.is_some() && sha256 != package.sha256 {
++            return Err("GitHub 与 Gitee 安装包的 SHA-256 不一致".to_string());
++        }
++        download_package(&app, &client, package, &save_path, total_size, session_id).await
++    }.await;
++    result.map(|mut result| {
++        result.from_gitee = true;
++        result
++    }).map_err(|error| match github_error {
++        Some(github_error) => format!("GitHub: {github_error}; Gitee: {error}"),
++        None => error,
++    })
++}
++
++async fn download_package(
++    app: &tauri::AppHandle,
++    client: &reqwest::Client,
++    package: DownloadPackage,
++    save_path: &str,
++    total_size: Option<u64>,
++    session_id: u64,
+ ) -> Result<DownloadResult, String> {
+     use futures_util::StreamExt;
+     use std::io::Write;
+     use tokio::time::{sleep, Duration};
+
+-    info!("download_file: {} -> {}", url, save_path);
+-
+-    // 生成新的 session ID，使旧下载的进度事件无效
+-    let session_id = CURRENT_DOWNLOAD_SESSION.fetch_add(1, Ordering::SeqCst) + 1;
+-    info!("download_file session_id: {}", session_id);
+-
+-    // 重置取消标志
+-    DOWNLOAD_CANCELLED.store(false, Ordering::SeqCst);
++    if download_was_cancelled(session_id) {
++        return Err("下载已取消".to_string());
++    }
+
+     let save_path_obj = std::path::Path::new(&save_path);
+
+@@ -180,48 +508,12 @@ pub async fn download_file(
+         std::fs::create_dir_all(parent).map_err(|e| format!("无法创建目录: {}", e))?;
+     }
+
+-    // 构建 HTTP 客户端和请求
+-    let mut client_builder = reqwest::Client::builder()
+-        .user_agent(build_user_agent())
+-        .timeout(std::time::Duration::from_secs(1800)) // 30 分钟超时，足够下载大文件但防止无限挂起
+-        .connect_timeout(std::time::Duration::from_secs(10));
+-
+-    // 配置代理（如果提供）
+-    if let Some(ref proxy) = proxy_url {
+-        if !proxy.is_empty() {
+-            info!("[下载] 使用代理: {}", proxy);
+-            info!("[下载] 目标: {}", url);
+-            let reqwest_proxy = reqwest::Proxy::all(proxy).map_err(|e| {
+-                error!("代理配置失败: {} (代理地址: {})", e, proxy);
+-                format!(
+-                    "代理配置失败: {}。请检查代理格式是否正确（支持 http:// 或 socks5://）",
+-                    e
+-                )
+-            })?;
+-            client_builder = client_builder.proxy(reqwest_proxy);
+-        } else {
+-            info!("[下载] 直连（无代理）: {}", url);
+-        }
+-    } else {
+-        info!("[下载] 直连（无代理）: {}", url);
+-    }
+-
+-    let client = client_builder
+-        .build()
+-        .map_err(|e| format!("创建 HTTP 客户端失败: {}", e))?;
+-
+-    let response = client
+-        .get(&url)
+-        .send()
+-        .await
+-        .map_err(|e| format!("请求失败: {}", e))?;
+-
+-    if !response.status().is_success() {
+-        return Err(format!("HTTP 错误: {}", response.status()));
+-    }
+-
+-    // 尝试从 Content-Disposition header 或最终 URL 提取文件名
+-    let detected_filename = extract_filename_from_response(&response);
++    let mut urls = package.urls.into_iter();
++    let first_url = urls.next().ok_or_else(|| "缺少下载地址".to_string())?;
++    let response = client.get(first_url).send().await
++        .and_then(reqwest::Response::error_for_status)
++        .map_err(|error| format!("请求下载失败: {error}"))?;
++    let detected_filename = package.filename.or_else(|| extract_filename_from_response(&response));
+     if let Some(ref name) = detected_filename {
+         info!("[下载] 检测到文件名: {}", name);
+     }
+@@ -235,7 +527,7 @@ pub async fn download_file(
+             filename.clone()
+         }
+     } else {
+-        save_path.clone()
++        save_path.to_string()
+     };
+
+     let actual_save_path_obj = std::path::Path::new(&actual_save_path);
+@@ -245,7 +537,7 @@ pub async fn download_file(
+     let mut temp_guard = TempFileGuard::new(PathBuf::from(&temp_path));
+
+     // 获取文件大小
+-    let content_length = response.content_length();
++    let content_length = (urls.len() == 0).then(|| response.content_length()).flatten();
+     let total = total_size.or(content_length).unwrap_or(0);
+
+     // 有界通道将网络读取与磁盘写入解耦：
+@@ -253,16 +545,26 @@ pub async fn download_file(
+     // - 写入线程用同步 BufWriter，单线程从头跑到尾，避免 tokio::fs 逐次 spawn_blocking 的调度开销
+     let (write_tx, write_rx) = tokio::sync::mpsc::channel::<bytes::Bytes>(64);
+
++    let verify_size = package.sha256.is_some();
+     let temp_path_for_writer = temp_path.clone();
+     let write_handle = tokio::task::spawn_blocking(move || -> Result<(), String> {
+         let file = std::fs::File::create(&temp_path_for_writer)
+             .map_err(|e| format!("无法创建文件: {}", e))?;
+         let mut writer = std::io::BufWriter::with_capacity(512 * 1024, file);
+         let mut write_rx = write_rx;
++        let mut digest = package.sha256.as_ref().map(|_| Sha256::new());
+         while let Some(chunk) = write_rx.blocking_recv() {
+             writer
+                 .write_all(&chunk)
+                 .map_err(|e| format!("写入文件失败: {}", e))?;
++            if let Some(digest) = &mut digest {
++                digest.update(&chunk);
++            }
++        }
++        if let Some((digest, expected)) = digest.zip(package.sha256) {
++            if format!("{:x}", digest.finalize()) != expected {
++                return Err("更新包 SHA-256 校验失败".to_string());
++            }
+         }
+         writer
+             .flush()
+@@ -340,48 +642,34 @@ pub async fn download_file(
+     // 说明：downloaded_shared 仅用于进度上报的近实时采样，对 UI 来说允许“最终一致”，
+     // 因此这里使用 Relaxed 内存序即可，避免在热路径上引入不必要的全序栅栏。
+
+-    // 流式下载
+-    let mut stream = response.bytes_stream();
+     let mut downloaded: u64 = 0;
+-    let mut download_err: Option<String> = None;
+-
+-    while let Some(chunk) = stream.next().await {
+-        if DOWNLOAD_CANCELLED.load(Ordering::SeqCst)
+-            || CURRENT_DOWNLOAD_SESSION.load(Ordering::SeqCst) != session_id
+-        {
+-            info!("download_file cancelled (session {})", session_id);
+-            download_err = Some("下载已取消".to_string());
+-            break;
+-        }
+-
+-        let chunk = match chunk {
+-            Ok(c) => c,
+-            Err(e) => {
+-                download_err = Some(format!("下载数据失败: {}", e));
+-                break;
++    let transfer = async {
++        let mut response = response;
++        loop {
++            let mut stream = response.bytes_stream();
++            while let Some(chunk) = stream.next().await {
++                if download_was_cancelled(session_id) {
++                    return Err("下载已取消".to_string());
++                }
++                let chunk = chunk.map_err(|e| format!("下载数据失败: {e}"))?;
++                let len = chunk.len() as u64;
++                write_tx.send(chunk).await.map_err(|_| "磁盘写入线程异常退出".to_string())?;
++                downloaded += len;
++                downloaded_shared.store(downloaded, Ordering::Relaxed);
+             }
+-        };
+-
+-        let len = chunk.len() as u64;
+-        if write_tx.send(chunk).await.is_err() {
+-            download_err = Some("磁盘写入线程异常退出".to_string());
+-            break;
++            if download_was_cancelled(session_id) {
++                return Err("下载已取消".to_string());
++            }
++            let Some(url) = urls.next() else { break };
++            response = client.get(url).send().await
++                .and_then(reqwest::Response::error_for_status)
++                .map_err(|error| format!("请求下载分卷失败: {error}"))?;
+         }
+-        downloaded += len;
+-        downloaded_shared.store(downloaded, Ordering::Relaxed);
+-    }
+-
+-    // 最后再检查一次取消标志
+-    if download_err.is_none()
+-        && (DOWNLOAD_CANCELLED.load(Ordering::SeqCst)
+-            || CURRENT_DOWNLOAD_SESSION.load(Ordering::SeqCst) != session_id)
+-    {
+-        info!(
+-            "download_file cancelled before finalization (session {})",
+-            session_id
+-        );
+-        download_err = Some("下载已取消".to_string());
+-    }
++        if verify_size && total > 0 && downloaded != total {
++            return Err(format!("更新包大小不符: 收到 {downloaded} 字节，预期 {total} 字节"));
++        }
++        Ok(())
++    }.await;
+
+     // 关闭发送端，通知写入线程所有数据已发送完毕
+     drop(write_tx);
+@@ -391,14 +679,11 @@ pub async fn download_file(
+         .await
+         .map_err(|e| format!("写入任务异常: {}", e))?;
+
+-    if let Some(err) = download_err {
+-        // 写入线程通常持有更具体的 I/O 错误信息（如磁盘满），优先返回
+-        if let Err(write_err) = write_thread_result {
+-            return Err(write_err);
+-        }
+-        return Err(err);
+-    }
++    transfer?;
+     write_thread_result?;
++    if download_was_cancelled(session_id) {
++        return Err("下载已取消".to_string());
++    }
+
+     // 发送最终进度
+     let _ = app.emit(
+@@ -435,6 +720,7 @@ pub async fn download_file(
+         session_id,
+         actual_save_path,
+         detected_filename,
++        from_gitee: false,
+     })
+ }
+
+@@ -579,3 +865,188 @@ fn parse_content_disposition(header: &str) -> Option<String> {
  
      None
  }
++
++#[cfg(test)]
++mod gitee_tests {
++    use super::*;
++
++    #[test]
++    fn only_contiguous_package_parts_with_a_checksum_manifest_are_eligible() {
++        let tag = "v0.2.20";
++        let filename = format!("MaaRoco-win-x86_64-{tag}.zip");
++        let asset = |name: String| GiteeAsset {
++            browser_download_url: format!("{GITEE_DOWNLOADS}/{tag}/{name}"),
++            name,
++        };
++        let mut release = GiteeRelease {
++            tag_name: tag.to_string(),
++            body: None,
++            prerelease: false,
++            assets: vec![asset(format!("{filename}.002")), asset(GITEE_CHECKSUMS.to_string())],
++        };
++        assert!(release.package().is_none());
++        release.assets.push(asset(format!("{filename}.001")));
++        let package = release.package().unwrap();
++        assert_eq!(package.filename.as_deref(), Some(filename.as_str()));
++        assert!(package.urls[0].ends_with(".001"));
++        assert!(package.urls[1].ends_with(".002"));
++    }
++
++    #[test]
++    fn checksum_requires_exact_original_filename() {
++        let digest = "F".repeat(64);
++        let filename = "MaaRoco-win-x86_64-v0.2.20.zip";
++        let manifest = format!("{digest}  {filename}.001\n{digest}  {filename}\n");
++        assert_eq!(manifest_checksum(&manifest, filename), Some(digest.to_ascii_lowercase()));
++        assert!(manifest_checksum(&manifest, "old.zip").is_none());
++    }
++}
 +
 +#[cfg(test)]
 +mod release_tests {
@@ -220,6 +697,7 @@ index 3a41764..b1961c7 100644
 +                        tag, tag
 +                    ),
 +                    size: 1024,
++                    digest: None,
 +                }],
 +            },
 +            draft: false,
@@ -642,10 +1120,10 @@ index c32d227..a0f314c 100644
  // ============================================================================
 diff --git a/src-tauri/src/commands/maaroco.rs b/src-tauri/src/commands/maaroco.rs
 new file mode 100644
-index 0000000..7ee7a23
+index 0000000..a481cb2
 --- /dev/null
 +++ b/src-tauri/src/commands/maaroco.rs
-@@ -0,0 +1,494 @@
+@@ -0,0 +1,549 @@
 +//! MaaRoco's Windows tasks use the desktop to launch, then a fresh game window.
 +//! Submit one task at a time so that each tasker is bound to the correct controller.
 +
@@ -689,8 +1167,60 @@ index 0000000..7ee7a23
 +}
 +
 +#[cfg(windows)]
-+pub fn start_stop_hotkey_watcher(app: tauri::AppHandle) {
++fn request_hotkey_stop(app: &tauri::AppHandle, combo: String, source: &'static str) {
 +    use tauri::Emitter;
++
++    static LAST_STOP: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
++    {
++        let mut last_stop = LAST_STOP.lock().unwrap();
++        // One physical press can arrive from several native APIs.
++        if last_stop.is_some_and(|previous| previous.elapsed() < Duration::from_millis(150)) {
++            return;
++        }
++        *last_stop = Some(Instant::now());
++    }
++
++    let app = app.clone();
++    // Stopping can wait on tasker state, so keep Windows input delivery responsive.
++    tauri::async_runtime::spawn_blocking(move || {
++        log::info!("{combo}: native stop requested via {source}");
++        let state = app.state::<Arc<MaaState>>();
++        for id in stop_all_for_hotkey(&state) {
++            emit_state_changed(&app, &id, "task-stopped");
++        }
++        let _ = app.emit("tray-stop-tasks", combo);
++    });
++}
++
++#[cfg(windows)]
++pub fn handle_global_shortcut(
++    app: &tauri::AppHandle,
++    shortcut: &tauri_plugin_global_shortcut::Shortcut,
++    event: tauri_plugin_global_shortcut::ShortcutEvent,
++) {
++    if event.state != tauri_plugin_global_shortcut::ShortcutState::Pressed {
++        return;
++    }
++    let Some(config) = app.try_state::<Arc<super::AppConfigState>>() else {
++        return;
++    };
++    let is_maaroco = config.project_interface.lock().ok().is_some_and(|interface| {
++        interface.as_ref().and_then(|value| value["name"].as_str()) == Some("MaaRoco")
++    });
++    if !is_maaroco {
++        return;
++    }
++    let combo = config.config.lock().ok().and_then(|value| {
++        stop_hotkey::configured_combo(&value).map(str::to_owned)
++    });
++    let Some(combo) = combo else { return };
++    if stop_hotkey::platform_shortcut(&combo).as_ref() == Some(shortcut) {
++        request_hotkey_stop(app, combo, "registered shortcut");
++    }
++}
++
++#[cfg(windows)]
++pub fn start_stop_hotkey_watcher(app: tauri::AppHandle) {
 +    std::thread::Builder::new()
 +        .name("maaroco-stop-hotkey".into())
 +        .spawn(move || {
@@ -698,6 +1228,13 @@ index 0000000..7ee7a23
 +            let mut configured = None::<String>;
 +            let mut shortcut = None;
 +            let mut press = stop_hotkey::Press::default();
++            let hook = match stop_hotkey::KeyboardHook::install() {
++                Ok(hook) => Some(hook),
++                Err(error) => {
++                    log::warn!("Stop hotkey: keyboard event hook unavailable: {error}");
++                    None
++                }
++            };
 +            loop {
 +                std::thread::sleep(Duration::from_millis(10));
 +                {
@@ -712,18 +1249,14 @@ index 0000000..7ee7a23
 +                    }
 +                }
 +
-+                // WinSafe reads only the current-down high bit of GetAsyncKeyState.
-+                if !press.poll(shortcut, winsafe::GetAsyncKeyState) {
++                let keyboard_event = hook.as_ref().is_some_and(|hook| hook.poll(shortcut));
++                let sampled_press = press.poll(shortcut, winsafe::GetAsyncKeyState);
++                if !(keyboard_event || sampled_press) {
 +                    continue;
 +                }
-+                if let Some(combo) = configured.as_deref() {
-+                    log::info!("{}: native stop requested", combo);
-+                    let state = app.state::<Arc<MaaState>>();
-+                    for id in stop_all_for_hotkey(&state) {
-+                        emit_state_changed(&app, &id, "task-stopped");
-+                    }
-+                    // Cancel pending frontend requests as well, with the combo for deduplication.
-+                    let _ = app.emit("tray-stop-tasks", combo);
++                if let Some(combo) = configured.clone() {
++                    let source = if keyboard_event { "keyboard event" } else { "key state" };
++                    request_hotkey_stop(&app, combo, source);
 +                }
 +            }
 +        })
@@ -1863,15 +2396,17 @@ index 0000000..32a5daa
 +}
 diff --git a/src-tauri/src/commands/maaroco_stop_hotkey.rs b/src-tauri/src/commands/maaroco_stop_hotkey.rs
 new file mode 100644
-index 0000000..c6f7cda
+index 0000000..4883491
 --- /dev/null
 +++ b/src-tauri/src/commands/maaroco_stop_hotkey.rs
-@@ -0,0 +1,193 @@
-+//! Translate the configured MXU shortcut to a Win32 key and sample fresh presses.
+@@ -0,0 +1,320 @@
++//! Detect presses of the configured stop shortcut on the Windows input desktop.
 +
 +use serde_json::Value;
++use std::cell::Cell;
 +use tauri_plugin_global_shortcut::{Code, Modifiers};
-+use winsafe::co::VK;
++use winsafe::co::{LLKHF, PM, VK, WH};
++use winsafe::{HHOOK, HINSTANCE, KBDLLHOOKSTRUCT, MSG};
 +
 +pub(super) fn configured_combo(config: &Value) -> Option<&str> {
 +    let hotkeys = &config["settings"]["hotkeys"];
@@ -1894,16 +2429,27 @@ index 0000000..c6f7cda
 +
 +impl Shortcut {
 +    pub(super) fn parse(combo: &str) -> Option<Self> {
-+        let shortcut: tauri_plugin_global_shortcut::Shortcut = if let Some(prefix) = combo.strip_suffix(' ') {
-+            // Older settings could store the browser's literal space key.
-+            format!("{prefix}Space").parse().ok()?
-+        } else {
-+            combo.parse().ok()?
-+        };
++        let shortcut = platform_shortcut(combo)?;
 +        Some(Self {
 +            key: virtual_key(shortcut.key)?,
 +            modifiers: shortcut.mods,
 +        })
++    }
++
++    fn modifiers_match(self, mut is_down: impl FnMut(VK) -> bool) -> bool {
++        is_down(VK::CONTROL) == self.modifiers.contains(Modifiers::CONTROL)
++            && is_down(VK::SHIFT) == self.modifiers.contains(Modifiers::SHIFT)
++            && is_down(VK::MENU) == self.modifiers.contains(Modifiers::ALT)
++            && (is_down(VK::LWIN) || is_down(VK::RWIN)) == self.modifiers.contains(Modifiers::SUPER)
++    }
++}
++
++pub(super) fn platform_shortcut(combo: &str) -> Option<tauri_plugin_global_shortcut::Shortcut> {
++    if let Some(prefix) = combo.strip_suffix(' ') {
++        // Older settings could store the browser's literal space key.
++        format!("{prefix}Space").parse().ok()
++    } else {
++        combo.parse().ok()
 +    }
 +}
 +
@@ -1985,11 +2531,95 @@ index 0000000..c6f7cda
 +        let Some(selected) = shortcut.filter(|_| fresh) else {
 +            return false;
 +        };
-+        let modifiers = selected.modifiers;
-+        is_down(VK::CONTROL) == modifiers.contains(Modifiers::CONTROL)
-+            && is_down(VK::SHIFT) == modifiers.contains(Modifiers::SHIFT)
-+            && is_down(VK::MENU) == modifiers.contains(Modifiers::ALT)
-+            && (is_down(VK::LWIN) || is_down(VK::RWIN)) == modifiers.contains(Modifiers::SUPER)
++        selected.modifiers_match(is_down)
++    }
++}
++
++#[derive(Clone, Copy, Default)]
++struct HookPress {
++    shortcut: Option<Shortcut>,
++    key_down: bool,
++    pending: bool,
++}
++
++impl HookPress {
++    fn configure(&mut self, shortcut: Option<Shortcut>, is_down: impl FnOnce(VK) -> bool) {
++        if self.shortcut != shortcut {
++            *self = Self {
++                shortcut,
++                key_down: shortcut.is_some_and(|selected| is_down(selected.key)),
++                pending: false,
++            };
++        }
++    }
++
++    fn on_key(&mut self, key: VK, key_down: bool, is_down: impl FnMut(VK) -> bool) {
++        if let Some(shortcut) = self.shortcut.filter(|shortcut| shortcut.key == key) {
++            if key_down && !self.key_down && shortcut.modifiers_match(is_down) {
++                self.pending = true;
++            }
++            self.key_down = key_down;
++        }
++    }
++
++    fn take(&mut self) -> bool {
++        std::mem::take(&mut self.pending)
++    }
++}
++
++thread_local! {
++    // Low-level keyboard callbacks run on the thread that installed the hook.
++    static HOOK_PRESS: Cell<HookPress> = Cell::new(HookPress::default());
++}
++
++extern "system" fn keyboard_callback(code: i32, wparam: usize, lparam: isize) -> isize {
++    if code == 0 && lparam != 0 {
++        // HC_ACTION supplies a KBDLLHOOKSTRUCT valid for this callback.
++        let event = unsafe { &*(lparam as *const KBDLLHOOKSTRUCT) };
++        HOOK_PRESS.with(|cell| {
++            let mut state = cell.get();
++            state.on_key(event.vkCode(), !event.flags.has(LLKHF::UP), winsafe::GetAsyncKeyState);
++            cell.set(state);
++        });
++    }
++    winsafe::CallNextHookEx(code, wparam, lparam)
++}
++
++pub(super) struct KeyboardHook(HHOOK);
++
++impl KeyboardHook {
++    pub(super) fn install() -> winsafe::SysResult<Self> {
++        let module = HINSTANCE::GetModuleHandle(None)?;
++        HHOOK::SetWindowsHookEx(WH::KEYBOARD_LL, keyboard_callback, Some(&module), None).map(Self)
++    }
++
++    pub(super) fn poll(&self, shortcut: Option<Shortcut>) -> bool {
++        HOOK_PRESS.with(|cell| {
++            let mut state = cell.get();
++            state.configure(shortcut, winsafe::GetAsyncKeyState);
++            cell.set(state);
++        });
++
++        // Pump this worker's queue so Windows can call the keyboard hook even
++        // when WebView is unfocused. The callback only marks a pending stop.
++        let mut message = MSG::default();
++        while winsafe::PeekMessage(&mut message, None, 0, 0, PM::REMOVE) {
++            // This message came from the current thread's Windows message queue.
++            unsafe { winsafe::DispatchMessage(&message) };
++        }
++
++        HOOK_PRESS.with(|cell| {
++            let mut state = cell.get();
++            let pending = state.take();
++            cell.set(state);
++            pending
++        })
++    }
++}
++
++impl Drop for KeyboardHook {
++    fn drop(&mut self) {
++        let _ = self.0.UnhookWindowsHookEx();
 +    }
 +}
 +
@@ -2058,6 +2688,36 @@ index 0000000..c6f7cda
 +        assert!(press.poll(new, |key| [VK::MENU, VK::F9].contains(&key)));
 +        assert!(!press.poll(None, |_| true));
 +        assert!(!press.poll(new, |key| [VK::MENU, VK::F9].contains(&key)));
++    }
++
++    #[test]
++    fn hook_keeps_a_short_press_after_release_and_ignores_repeats() {
++        let mut hook = HookPress::default();
++        hook.configure(Shortcut::parse("F11"), |_| false);
++        hook.on_key(VK::CHAR_A, true, |_| false);
++        assert!(!hook.take());
++        hook.on_key(VK::F11, true, |_| false);
++        hook.on_key(VK::F11, false, |_| false);
++        assert!(hook.take());
++        hook.on_key(VK::F11, true, |_| false);
++        assert!(hook.take());
++        hook.on_key(VK::F11, true, |_| false);
++        assert!(!hook.take());
++    }
++
++    #[test]
++    fn hook_respects_modifiers_and_does_not_carry_an_old_press_across_rebinding() {
++        let mut hook = HookPress::default();
++        hook.configure(Shortcut::parse("Ctrl+F11"), |_| true);
++        hook.on_key(VK::F11, true, |key| key == VK::CONTROL);
++        assert!(!hook.take());
++        hook.on_key(VK::F11, false, |_| false);
++        hook.on_key(VK::F11, true, |_| false);
++        assert!(!hook.take());
++        hook.on_key(VK::F11, false, |_| false);
++        hook.on_key(VK::F11, true, |key| key == VK::CONTROL);
++        hook.configure(None, |_| false);
++        assert!(!hook.take());
 +    }
 +}
 diff --git a/src-tauri/src/commands/mod.rs b/src-tauri/src/commands/mod.rs
@@ -2173,7 +2833,7 @@ index 6667a6a..77c4c15 100644
              mask: SEE_MASK::NOASYNC | SEE_MASK::FLAG_NO_UI,
              ..Default::default()
 diff --git a/src-tauri/src/commands/types.rs b/src-tauri/src/commands/types.rs
-index abe9de5..eec0e8c 100644
+index abe9de5..8ff114d 100644
 --- a/src-tauri/src/commands/types.rs
 +++ b/src-tauri/src/commands/types.rs
 @@ -148,7 +148,19 @@ pub enum ControllerConfig {
@@ -2226,6 +2886,22 @@ index abe9de5..eec0e8c 100644
      pub resource: Option<Resource>,
      pub controller: Option<Controller>,
      /// 当前控制器的配置（用于 ControllerPool 引用管理）
+@@ -474,6 +501,7 @@ pub struct DownloadResult {
+     pub actual_save_path: String,
+     /// 从 URL 或 Content-Disposition 提取的文件名（如果有）
+     pub detected_filename: Option<String>,
++    pub from_gitee: bool,
+ }
+
+ /// 系统信息结构
+@@ -490,6 +518,7 @@ pub struct GitHubAsset {
+     pub name: String,
+     pub browser_download_url: String,
+     pub size: u64,
++    pub digest: Option<String>,
+ }
+
+ #[derive(Debug, Serialize, Deserialize)]
 diff --git a/src-tauri/src/commands/utils.rs b/src-tauri/src/commands/utils.rs
 index 84e0ab2..9dfeb7f 100644
 --- a/src-tauri/src/commands/utils.rs
@@ -2251,10 +2927,29 @@ index 84e0ab2..9dfeb7f 100644
                  let has_failed = state.statuses.values().any(|s| s == "failed");
                  state.overall_status =
 diff --git a/src-tauri/src/lib.rs b/src-tauri/src/lib.rs
-index 444a547..f3c9986 100644
+index 444a547..5770aa8 100644
 --- a/src-tauri/src/lib.rs
 +++ b/src-tauri/src/lib.rs
-@@ -208,6 +208,13 @@ pub fn run() {
+@@ -24,13 +24,17 @@ pub fn run() {
+     #[cfg(windows)]
+     commands::system::migrate_legacy_autostart();
+
++    let global_shortcuts = tauri_plugin_global_shortcut::Builder::new();
++    #[cfg(windows)]
++    let global_shortcuts = global_shortcuts.with_handler(commands::maaroco::handle_global_shortcut);
++
+     tauri::Builder::default()
+         .plugin(tauri_plugin_opener::init())
+         .plugin(tauri_plugin_fs::init())
+         .plugin(tauri_plugin_dialog::init())
+         .plugin(tauri_plugin_http::init())
+         .plugin(tauri_plugin_process::init())
+-        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
++        .plugin(global_shortcuts.build())
+         .plugin(tauri_plugin_autostart::init(
+             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+             Some(vec!["--autostart".into()]),
+@@ -208,6 +212,13 @@ pub fn run() {
              // DLL 加载完成后再注册 maa_state（确保 lib_dir 已设置）
              app.manage(maa_state);
  
@@ -2268,6 +2963,14 @@ index 444a547..f3c9986 100644
              // 初始化系统托盘
              if let Err(e) = tray::init_tray(app.handle()) {
                  log::error!("Failed to initialize system tray: {}", e);
+@@ -279,6 +290,7 @@ pub fn run() {
+             commands::update::cleanup_update_artifacts,
+             // 下载命令
+             commands::download::get_github_release_by_version,
++            commands::download::get_maaroco_gitee_release,
+             commands::download::download_file,
+             commands::download::cancel_download,
+             // 系统相关命令
 diff --git a/src-tauri/src/main.rs b/src-tauri/src/main.rs
 index c3df40e..d90ff80 100644
 --- a/src-tauri/src/main.rs
@@ -2446,7 +3149,7 @@ index 9be7a3d..b22a583 100644
        }
      ],
 diff --git a/src/App.tsx b/src/App.tsx
-index c850f8a..53b205d 100644
+index c850f8a..64abb9e 100644
 --- a/src/App.tsx
 +++ b/src/App.tsx
 @@ -16,6 +16,14 @@ import {
@@ -2506,7 +3209,25 @@ index c850f8a..53b205d 100644
  
  type LoadingState = 'loading' | 'success' | 'error';
  
-@@ -645,7 +679,7 @@ function App() {
+@@ -466,6 +500,8 @@ function App() {
+           url: updateResult.downloadUrl,
+           savePath,
+           totalSize: updateResult.fileSize,
++          maarocoVersion: updateResult.maarocoVersion,
++          sha256: updateResult.sha256,
+           proxySettings: proxyForDownload,
+           onProgress: (progress: DownloadProgress) => {
+             setDownloadProgress(progress);
+@@ -486,7 +522,7 @@ function App() {
+             downloadSavePath: result.actualSavePath,
+             fileSize: updateResult.fileSize,
+             updateType: updateResult.updateType,
+-            downloadSource: updateResult.downloadSource,
++            downloadSource: result.fromGitee ? 'gitee' : updateResult.downloadSource,
+             timestamp: Date.now(),
+           });
+
+@@ -645,7 +681,7 @@ function App() {
        }
  
        // 应用配置
@@ -2515,7 +3236,7 @@ index c850f8a..53b205d 100644
          importConfig(config);
        }
  
-@@ -849,6 +883,10 @@ function App() {
+@@ -849,6 +885,10 @@ function App() {
          const currentInstances = storeState.instances;
          const pi = storeState.projectInterface;
          const presets = pi?.preset;
@@ -2526,7 +3247,7 @@ index c850f8a..53b205d 100644
  
          if (presets && presets.length > 0 && !storeState.presetInitialized) {
            // 有预设且尚未完成预设初始化 → 为每个预设创建一个 tab 并应用
-@@ -1054,7 +1092,10 @@ function App() {
+@@ -1054,7 +1094,10 @@ function App() {
        }
  
        // 自动检查更新并下载（调试版本跳过，MXU 开发模式跳过）
@@ -2538,7 +3259,7 @@ index c850f8a..53b205d 100644
          if (import.meta.env.DEV) {
            log.info('MXU 开发模式，跳过自动更新检查');
          } else if (isDebugVersion(result.interface.version)) {
-@@ -1063,7 +1104,7 @@ function App() {
+@@ -1063,7 +1106,7 @@ function App() {
            const appState = useAppStore.getState();
            try {
              const updateResult = await checkAndPrepareDownload({
@@ -2547,7 +3268,7 @@ index c850f8a..53b205d 100644
                currentVersion: result.interface.version,
                cdk: appState.mirrorChyanSettings.cdk || undefined,
                channel: appState.mirrorChyanSettings.channel,
-@@ -1514,28 +1555,7 @@ function App() {
+@@ -1514,28 +1557,7 @@ function App() {
    const devMode = useAppStore((state) => state.devMode);
  
    // 生成统一的快捷键组合字符串，例如：Ctrl+Shift+F10、Alt+Enter、F10
@@ -2577,7 +3298,7 @@ index c850f8a..53b205d 100644
  
    useEffect(() => {
      const shouldIgnoreHotkey = (e: KeyboardEvent) => {
-@@ -1551,6 +1571,29 @@ function App() {
+@@ -1551,6 +1573,29 @@ function App() {
      };
  
      const handleKeyDown = (e: KeyboardEvent) => {
@@ -2607,7 +3328,7 @@ index c850f8a..53b205d 100644
        const isCtrlOrMeta = e.ctrlKey || e.metaKey;
  
        // F5 - 刷新（生产环境下，开发模式关闭时屏蔽）
-@@ -1600,38 +1643,6 @@ function App() {
+@@ -1600,38 +1645,6 @@ function App() {
          }
        }
  
@@ -2646,7 +3367,7 @@ index c850f8a..53b205d 100644
        // F12 - 开发者工具（生产环境屏蔽）
        if (e.key === 'F12' && import.meta.env.PROD) {
          e.preventDefault();
-@@ -1645,77 +1656,41 @@ function App() {
+@@ -1645,77 +1658,41 @@ function App() {
  
    // 全局快捷键（窗口失焦时也生效）
    const hotkeys = useAppStore((state) => state.hotkeys);
@@ -2748,7 +3469,7 @@ index c850f8a..53b205d 100644
      let unlistenStart: (() => void) | null = null;
      let unlistenStop: (() => void) | null = null;
  
-@@ -1729,11 +1704,23 @@ function App() {
+@@ -1729,11 +1706,23 @@ function App() {
              new CustomEvent('mxu-start-tasks', { detail: { source: 'tray' } }),
            );
          });
@@ -2775,7 +3496,7 @@ index c850f8a..53b205d 100644
  
          log.info('托盘事件监听已注册');
        } catch (err) {
-@@ -1744,6 +1731,7 @@ function App() {
+@@ -1744,6 +1733,7 @@ function App() {
      setupTrayListeners();
  
      return () => {
@@ -3585,6 +4306,52 @@ index 644006d..54cea70 100644
              </>
            )}
          </button>
+diff --git a/src/components/UpdateInfoCard.tsx b/src/components/UpdateInfoCard.tsx
+index ed6e948..58efa86 100644
+--- a/src/components/UpdateInfoCard.tsx
++++ b/src/components/UpdateInfoCard.tsx
+@@ -192,7 +192,7 @@ interface DownloadProgressBarProps {
+   downloadStatus: DownloadStatus;
+   downloadProgress: DownloadProgress | null;
+   fileSize?: number;
+-  downloadSource?: 'mirrorchyan' | 'github';
++  downloadSource?: 'mirrorchyan' | 'github' | 'gitee';
+   /** 下载完成时的安装按钮点击回调 */
+   onInstallClick?: () => void;
+   /** 下载失败时的重试按钮点击回调 */
+@@ -291,7 +291,9 @@ export function DownloadProgressBar({
+         <div className="text-xs text-text-muted">
+           {downloadSource === 'github'
+             ? t('mirrorChyan.downloadFromGitHub')
+-            : t('mirrorChyan.downloadFromMirrorChyan')}
++            : downloadSource === 'gitee'
++              ? 'Gitee'
++              : t('mirrorChyan.downloadFromMirrorChyan')}
+         </div>
+       )}
+
+diff --git a/src/components/UpdatePanel.tsx b/src/components/UpdatePanel.tsx
+index e3e3bf3..80a3fd5 100644
+--- a/src/components/UpdatePanel.tsx
++++ b/src/components/UpdatePanel.tsx
+@@ -71,6 +71,8 @@ export function UpdatePanel({ onClose, anchorRef }: UpdatePanelProps) {
+         url: updateInfo.downloadUrl,
+         savePath,
+         totalSize: updateInfo.fileSize,
++        maarocoVersion: updateInfo.maarocoVersion,
++        sha256: updateInfo.sha256,
+         proxySettings: proxyForDownload,
+         onProgress: (progress: DownloadProgress) => {
+           setDownloadProgress(progress);
+@@ -89,7 +91,7 @@ export function UpdatePanel({ onClose, anchorRef }: UpdatePanelProps) {
+           downloadSavePath: result.actualSavePath,
+           fileSize: updateInfo.fileSize,
+           updateType: updateInfo.updateType,
+-          downloadSource: updateInfo.downloadSource,
++          downloadSource: result.fromGitee ? 'gitee' : updateInfo.downloadSource,
+           timestamp: Date.now(),
+         });
+       } else {
 diff --git a/src/components/settings/HotkeySection.tsx b/src/components/settings/HotkeySection.tsx
 index 85a6b75..8d6b196 100644
 --- a/src/components/settings/HotkeySection.tsx
@@ -3632,10 +4399,19 @@ index 85a6b75..8d6b196 100644
              </div>
            )}
 diff --git a/src/components/settings/UpdateSection.tsx b/src/components/settings/UpdateSection.tsx
-index bd9aaf3..f415c67 100644
+index bd9aaf3..b237899 100644
 --- a/src/components/settings/UpdateSection.tsx
 +++ b/src/components/settings/UpdateSection.tsx
-@@ -309,12 +309,15 @@ export function UpdateSection() {
+@@ -143,6 +143,8 @@ export function UpdateSection() {
+           url: info.downloadUrl,
+           savePath,
+           totalSize: info.fileSize,
++          maarocoVersion: info.maarocoVersion,
++          sha256: info.sha256,
+           proxySettings: proxyForDownload,
+           onProgress: (progress) => {
+             setDownloadProgress(progress);
+@@ -309,12 +311,15 @@ export function UpdateSection() {
  
    // 检查更新
    const handleCheckUpdate = async () => {
@@ -3653,7 +4429,7 @@ index bd9aaf3..f415c67 100644
        addDebugLog('MXU 开发模式，跳过检查更新');
        return;
      }
-@@ -325,7 +328,7 @@ export function UpdateSection() {
+@@ -325,7 +330,7 @@ export function UpdateSection() {
  
      try {
        const result = await checkAndPrepareDownload({
@@ -3662,7 +4438,16 @@ index bd9aaf3..f415c67 100644
          currentVersion: projectInterface.version,
          cdk: mirrorChyanSettings.cdk || undefined,
          channel: mirrorChyanSettings.channel,
-@@ -363,7 +366,7 @@ export function UpdateSection() {
+@@ -341,7 +346,7 @@ export function UpdateSection() {
+           addDebugLog(`发现新版本: ${result.versionName}`);
+           if (result.downloadUrl) {
+             addDebugLog(
+-              `下载来源: ${result.downloadSource === 'github' ? 'GitHub' : 'Mirror酱 CDN'}`,
++              `下载来源: ${result.downloadSource === 'github' ? 'GitHub' : result.downloadSource === 'gitee' ? 'Gitee' : 'Mirror酱 CDN'}`,
+             );
+             startDownload(result);
+           } else {
+@@ -363,7 +368,7 @@ export function UpdateSection() {
      }
    };
  
@@ -3910,6 +4695,44 @@ index 62be25e..276b793 100644
      });
      log.info('任务已提交, taskIds:', taskIds);
      return taskIds;
+diff --git a/src/services/proxyService.ts b/src/services/proxyService.ts
+index 8db61d1..9b23c63 100644
+--- a/src/services/proxyService.ts
++++ b/src/services/proxyService.ts
+@@ -121,7 +121,7 @@ export function shouldUseProxy(
+  * 仅 GitHub 源且满足 shouldUseProxy（已配置有效代理、无 Mirror 酱 CDK）时返回代理；Mirror 酱不走 HTTP 代理。
+  */
+ export function proxySettingsForUpdateDownload(
+-  downloadSource: 'mirrorchyan' | 'github' | undefined,
++  downloadSource: 'mirrorchyan' | 'github' | 'gitee' | undefined,
+   proxySettings: ProxySettings | undefined,
+   mirrorChyanCdk: string | undefined,
+ ): ProxySettings | undefined {
+@@ -154,6 +154,7 @@ export interface DownloadResult {
+   session_id: number;
+   actual_save_path: string;
+   detected_filename: string | null;
++  from_gitee: boolean;
+ }
+
+ /**
+@@ -171,6 +172,8 @@ export async function downloadWithProxy(
+   options?: {
+     totalSize?: number;
+     proxyUrl?: string | null;
++    maarocoVersion?: string;
++    sha256?: string;
+   },
+ ): Promise<DownloadResult> {
+   const hasProxy = options?.proxyUrl && options.proxyUrl.trim() !== '';
+@@ -190,5 +193,7 @@ export async function downloadWithProxy(
+     savePath,
+     totalSize: options?.totalSize || null,
+     proxyUrl: options?.proxyUrl || null,
++    maarocoVersion: options?.maarocoVersion || null,
++    sha256: options?.sha256 || null,
+   });
+ }
 diff --git a/src/services/taskStartService.ts b/src/services/taskStartService.ts
 index 68a6a8f..9127b42 100644
 --- a/src/services/taskStartService.ts
@@ -3966,10 +4789,18 @@ index 68a6a8f..9127b42 100644
 +  },
  };
 diff --git a/src/services/updateService.ts b/src/services/updateService.ts
-index b98f555..07c0879 100644
+index b98f555..c3f97fa 100644
 --- a/src/services/updateService.ts
 +++ b/src/services/updateService.ts
-@@ -401,6 +401,9 @@ export async function checkUpdate(options: CheckUpdateOptions): Promise<UpdateIn
+@@ -126,6 +126,7 @@ interface GitHubAsset {
+   name: string;
+   size: number;
+   browser_download_url: string;
++  digest?: string | null;
+ }
+
+ // 获取操作系统类型（以后端真实 OS 为准；后端未知时回退到浏览器平台，仅纯前端 dev 预览）
+@@ -401,6 +402,9 @@ export async function checkUpdate(options: CheckUpdateOptions): Promise<UpdateIn
   * - 版本号包含预发布标签，且不是 beta 或 rc（如 v2.0.2-ci.123、v1.0.0-alpha.1）
   */
  export function isDebugVersion(version: string | undefined): boolean {
@@ -3979,27 +4810,84 @@ index b98f555..07c0879 100644
    if (!version) return false;
    if (version === 'DEBUG_VERSION') return true;
  
-@@ -872,6 +875,35 @@ export interface CheckAndDownloadOptions extends CheckUpdateOptions {
+@@ -728,6 +732,8 @@ interface DownloadUpdateOptions {
+   totalSize?: number;
+   onProgress?: (progress: DownloadProgress) => void;
+   proxySettings?: ProxySettings; // 代理设置
++  maarocoVersion?: string;
++  sha256?: string;
+ }
+
+ // 当前下载的保存路径，用于取消时清理临时文件
+@@ -755,6 +761,7 @@ export type DownloadUpdateResult =
+       actualSavePath: string;
+       /** 检测到的文件名（如果有） */
+       detectedFilename?: string;
++      fromGitee: boolean;
+     }
+   | { success: false };
+
+@@ -797,6 +804,8 @@ export async function downloadUpdate(
+     const downloadPromise = downloadWithProxy(url, savePath, {
+       totalSize,
+       proxyUrl: proxySettings?.url,
++      maarocoVersion: options.maarocoVersion,
++      sha256: options.sha256,
+     });
+
+     // 监听 Rust 后端发送的下载进度事件
+@@ -825,6 +834,12 @@ export async function downloadUpdate(
+     // 等待下载完成，返回下载结果
+     const result = await downloadPromise;
+     currentSessionId = result.session_id;
++    if (result.from_gitee) {
++      const { updateInfo, setUpdateInfo } = useAppStore.getState();
++      if (updateInfo?.versionName === options.maarocoVersion && updateInfo) {
++        setUpdateInfo({ ...updateInfo, downloadSource: 'gitee' });
++      }
++    }
+
+     log.info(`下载完成 (session ${result.session_id})`);
+     log.info(`实际保存路径: ${result.actual_save_path}`);
+@@ -836,6 +851,7 @@ export async function downloadUpdate(
+       success: true,
+       actualSavePath: result.actual_save_path,
+       detectedFilename: result.detected_filename ?? undefined,
++      fromGitee: result.from_gitee,
+     };
+   } catch (error) {
+     // 如果是用户主动取消，不记录为错误
+@@ -872,6 +888,47 @@ export interface CheckAndDownloadOptions extends CheckUpdateOptions {
  export async function checkAndPrepareDownload(
    options: CheckAndDownloadOptions,
  ): Promise<UpdateInfo | null> {
 +  if (options.projectName === 'MaaRoco') {
 +    if (import.meta.env.DEV || !/^v\d+\.\d+\.\d+$/.test(options.currentVersion)) return null;
++    if (isDownloading || getOS() !== 'windows' || (await getArch()) !== 'amd64') return null;
 +    const repo = options.githubUrl ? parseGitHubUrl(options.githubUrl) : null;
-+    if (!repo || isDownloading) return null;
-+    const release = await getGitHubReleaseByVersion(
-+      repo.owner,
-+      repo.repo,
-+      '__latest_stable__',
-+      options.githubPat,
-+      options.proxyUrl,
-+    );
++    let release = repo
++      ? await getGitHubReleaseByVersion(
++          repo.owner,
++          repo.repo,
++          '__latest_stable__',
++          options.githubPat,
++          options.proxyUrl,
++        )
++      : null;
++    let downloadSource: UpdateInfo['downloadSource'] = 'github';
++    if (!release) {
++      try {
++        release = await invoke<GitHubRelease | null>('get_maaroco_gitee_release');
++        downloadSource = 'gitee';
++      } catch (error) {
++        log.warn('获取 Gitee Release 失败:', error);
++      }
++    }
 +    if (!release) return null;
-+    const asset = await matchGitHubAsset(
-+      release.assets.filter((candidate) =>
-+        /^MaaRoco-win-x86_64-v\d+\.\d+\.\d+\.zip$/.test(candidate.name),
-+      ),
++    const asset = release.assets.find(
++      (candidate) => candidate.name === 'MaaRoco-win-x86_64-' + release.tag_name + '.zip',
 +    );
++    const sha256 = asset?.digest?.match(/^sha256:([0-9a-f]{64})$/i)?.[1].toLowerCase();
 +    return {
 +      versionName: release.tag_name,
 +      hasUpdate: compareVersions(release.tag_name, options.currentVersion) > 0,
@@ -4007,14 +4895,25 @@ index b98f555..07c0879 100644
 +      channel: 'stable',
 +      updateType: 'full',
 +      downloadUrl: asset?.browser_download_url,
-+      fileSize: asset?.size,
++      fileSize: asset?.size || undefined,
 +      filename: asset?.name,
-+      downloadSource: asset ? 'github' : undefined,
++      downloadSource: asset ? downloadSource : undefined,
++      maarocoVersion: asset ? release.tag_name : undefined,
++      sha256,
 +    };
 +  }
    // 正在下载时不允许检查更新
    if (isDownloading) {
      log.info('正在下载更新，跳过检查更新');
+@@ -1171,7 +1228,7 @@ export interface PendingUpdateInfo {
+   downloadSavePath: string;
+   fileSize?: number;
+   updateType?: 'incremental' | 'full';
+-  downloadSource?: 'mirrorchyan' | 'github';
++  downloadSource?: UpdateInfo['downloadSource'];
+   timestamp: number;
+ }
+
 diff --git a/src/stores/appStore.ts b/src/stores/appStore.ts
 index c90b581..1842b5d 100644
 --- a/src/stores/appStore.ts
@@ -4173,10 +5072,21 @@ index c90b581..1842b5d 100644
        resourceId: inst.resourceId,
        controllerName: inst.controllerName,
 diff --git a/src/stores/types.ts b/src/stores/types.ts
-index 6ba8cf3..d88f163 100644
+index 6ba8cf3..08a8a61 100644
 --- a/src/stores/types.ts
 +++ b/src/stores/types.ts
-@@ -172,7 +172,7 @@ export interface AppState {
+@@ -61,7 +61,9 @@ export interface UpdateInfo {
+   channel?: string;
+   fileSize?: number;
+   filename?: string;
+-  downloadSource?: 'mirrorchyan' | 'github';
++  downloadSource?: 'mirrorchyan' | 'github' | 'gitee';
++  maarocoVersion?: string;
++  sha256?: string;
+   // MirrorChyan API 错误信息
+   errorCode?: number;
+   errorMessage?: string;
+@@ -172,7 +174,7 @@ export interface AppState {
    addTaskToInstance: (
      instanceId: string,
      task: { name: string; option?: string[]; description?: string },

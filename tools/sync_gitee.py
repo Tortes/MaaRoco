@@ -196,27 +196,34 @@ class Mirror:
             return match
         for attempt in range(3):
             print(f"UPLOAD {name} ({size / 1_000_000:.1f} MB)", flush=True)
-            with path.open("rb") as source:
-                response = self.http.post(
-                    self.api_url + f"/releases/{release_id}/attach_files", headers=self.headers,
-                    files={"file": (name, source, "application/octet-stream")}, timeout=(30, 900))
-            if response.ok:
-                item = response.json()
-                if item.get("name") != name or item.get("size") != size:
-                    raise RuntimeError(f"Upload returned unexpected metadata: {name}")
-                print(f"UPLOADED {name}", flush=True)
-                return item
-            # Before retrying a response from a gateway, check whether the write succeeded.
-            if response.status_code == 429 or response.status_code >= 500:
-                match = next((item for item in self.attachments(release_id)
-                              if item["name"] == name and item["size"] == size), None)
-                if match:
-                    return match
-                if attempt < 2:
-                    time.sleep(5 * (attempt + 1))
-                    continue
-            raise RuntimeError(f"Upload {name}: HTTP {response.status_code}: "
-                               + response.text[:600].replace(self.token, "[redacted]"))
+            try:
+                with path.open("rb") as source:
+                    response = self.http.post(
+                        self.api_url + f"/releases/{release_id}/attach_files", headers=self.headers,
+                        files={"file": (name, source, "application/octet-stream")}, timeout=(180, 900))
+            except (self.http.exceptions.ConnectionError, self.http.exceptions.Timeout) as error:
+                failure = str(error).replace(self.token, "[redacted]")
+            else:
+                if response.ok:
+                    item = response.json()
+                    if item.get("name") != name or item.get("size") != size:
+                        raise RuntimeError(f"Upload returned unexpected metadata: {name}")
+                    print(f"UPLOADED {name}", flush=True)
+                    return item
+                failure = f"HTTP {response.status_code}: {response.text[:600]}".replace(self.token, "[redacted]")
+                if response.status_code != 429 and response.status_code < 500:
+                    raise RuntimeError(f"Upload {name}: {failure}")
+
+            # A timed-out request may already have created the attachment.
+            match = next((item for item in self.attachments(release_id) if item["name"] == name), None)
+            if match:
+                if match["size"] != size:
+                    raise RuntimeError(f"Refusing to overwrite a different existing attachment: {name}")
+                return match
+            if attempt == 2:
+                raise RuntimeError(f"Upload {name}: {failure}")
+            print(f"RETRY {name}: {failure}", flush=True)
+            time.sleep(5 * (attempt + 1))
 
     def download(self, release, asset, directory):
         path = directory / safe_name(asset["name"])

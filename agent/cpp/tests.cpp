@@ -44,6 +44,12 @@ int main()
         check(select_window(all, "Missing", "Missing", "GAME.EXE")->hwnd == reinterpret_cast<HWND>(2),
               "case-insensitive process fallback");
         check(!select_window(all, "Missing", "Missing", "none.exe"), "no unrelated window selected");
+        std::vector<Window> launcher{{reinterpret_cast<HWND>(3), "WeGame", "Splash", "wegame.exe", 0},
+                                     {reinterpret_cast<HWND>(4), "no_active_wnd", "#32770", "wegame.exe", 0}};
+        check(!select_window(launcher, "WeGame", "", "wegame.exe"), "skip zero-sized WeGame windows");
+        launcher.push_back({reinterpret_cast<HWND>(5), "WeGame", "CefTopWindow", "browser.exe", 1800000});
+        check(select_window(launcher, "WeGame", "", "wegame.exe")->hwnd == reinterpret_cast<HWND>(5),
+              "accept the renderable WeGame window hosted by the browser process");
 #endif
         std::cout << "Native strategy and window selection tests passed\n";
         return 0;

@@ -10,7 +10,7 @@ Windows 前端锁定 MXU v2.7.1（`frontend.lock.json` 中记录完整提交）�
 - 全局快捷键开启后，Windows 后端每 10 毫秒检查已配置的停止组合键，停止所有运行实例和队列，并通知前端取消待启动请求。Windows 拒绝注册组合键时，设置页会提示受影响的组合键，可换用空闲组合键。
 - 默认关闭实时画面，避免空闲持续截图。
 - Windows 只使用 Interception。启动游戏任务自动连接桌面，后续任务重新查找游戏窗口并连接，不需选择启动器控制器。
-- 正式 `vX.Y.Z` 版本从 MaaRoco 的 GitHub stable Release 检查更新；开发、CI 和预发布包不检查更新。
+- 正式 Windows 版优先使用 GitHub Release 检查和下载更新，失败时自动尝试 Gitee。Gitee 分卷按顺序合并，完整包通过 SHA-256 校验后才交给安装流程。开发、CI 和预发布包不检查更新。
 
 运行需要 Windows x64、WebView2 和 Interception 驱动。用户不需要 .NET 或 Python。MXU 的 WebView2 启动检查会在缺少运行库时提供安装入口。
 

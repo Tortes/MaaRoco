@@ -143,7 +143,10 @@ std::vector<Window> windows()
                 len = 0;
             path.resize(len);
             RECT r{};
-            GetWindowRect(hwnd, &r);
+            if (IsIconic(hwnd))
+                GetWindowRect(hwnd, &r);
+            else
+                GetClientRect(hwnd, &r);
             reinterpret_cast<std::vector<Window> *>(arg)->push_back(
                 {hwnd, utf8(title), utf8(cls), utf8(std::filesystem::path(path).filename().wstring()),
                  static_cast<long long>(std::max(0L, r.right - r.left)) * std::max(0L, r.bottom - r.top)});
@@ -157,14 +160,15 @@ std::optional<Window> select_window(const std::vector<Window> &all, const std::s
 {
     std::optional<Window> found;
     for (const auto &w : all)
-        if ((title.empty() || w.title.find(title) != std::string::npos) && (cls.empty() || w.class_name == cls))
+        if (w.area > 0 && (title.empty() || w.title.find(title) != std::string::npos) &&
+            (cls.empty() || w.class_name == cls))
             if (!found || w.area > found->area)
                 found = w;
     if (found || process.empty())
         return found;
     auto expected = std::filesystem::path(wide(process)).filename().wstring();
     for (const auto &w : all)
-        if (_wcsicmp(wide(w.process).c_str(), expected.c_str()) == 0)
+        if (w.area > 0 && _wcsicmp(wide(w.process).c_str(), expected.c_str()) == 0)
             if (!found || w.area > found->area)
                 found = w;
     return found;

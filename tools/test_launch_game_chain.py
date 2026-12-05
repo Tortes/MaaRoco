@@ -121,7 +121,13 @@ def main() -> int:
             )
         )
         stops_after_entry = (
-            launch_pipeline["LaunchGameEnterWorldButtonGone"]["next"] == []
+            launch_pipeline["LaunchGameWorldReady"]["all_of"] == ["LaunchGameWorldHudVisible"]
+            and launch_pipeline["LaunchGameWorldReady"]["next"] == []
+            and launch_pipeline["LaunchGameWorldHudVisible"]["all_of"]
+            == ["LaunchGameWorldChat", "LaunchGameWorldMenu"]
+            and launch_pipeline["LaunchGameWorldHudVisible"]["next"][0] == "LaunchGameWorldReady"
+            and launch_pipeline["LaunchGameEnterWorldStart"]["next"][0] == "LaunchGameWorldHudVisible"
+            and launch_pipeline["LaunchGameEnterWorldButton"]["next"][0] == "LaunchGameWorldHudVisible"
             and "BattleHostingStart"
             not in json.dumps(launch_pipeline, ensure_ascii=False)
         )
@@ -144,9 +150,15 @@ def main() -> int:
         ]
         source_nodes = {
             "LaunchGameClickWeGameStartWeChat",
+            "LaunchGameWeGameStartVisible",
             "LaunchGameQQSourceButton",
             "LaunchGameSourceMenuWeChat",
             "LaunchGameWeChatSourceSelected",
+        }
+        launcher_next = launch_pipeline["LaunchGameWeGameStartVisible"]["next"]
+        menu_templates = {
+            variant["template"]
+            for variant in launch_pipeline["LaunchGameSourceMenuWeChat"]["any_of"]
         }
         login_source_option_verified = (
             login_source["default_case"] == "QQ"
@@ -154,8 +166,10 @@ def main() -> int:
             and wechat_entry == "LaunchGameClickWeGameStartWeChat"
             and wechat_attempt_timeout >= 30000
             and source_nodes <= launch_pipeline.keys()
-            and launch_pipeline["LaunchGameSourceMenuWeChat"]["template"]
-            == "wegame_source_menu_wechat.png"
+            and launcher_next.index("LaunchGameSourceMenuWeChat")
+            < launcher_next.index("LaunchGameQQSourceButton")
+            and {"wegame_source_menu_wechat.png", "wegame_source_menu_wechat_compact.png"}
+            <= menu_templates
         )
         report = {
             "done": probe_done,

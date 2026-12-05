@@ -95,11 +95,26 @@
         "action": {"type": "ClickKey", "param": {"key": 70}},
         "post_delay": 0,
         "timeout": 25000,
-        "next": ["HomeFarmApproachField"]
+        "next": ["HomeFarmInspectGarden"]
+    },
+    "HomeFarmInspectGarden": {
+        "recognition": "And",
+        "all_of": ["HomeFarmSeedHud"],
+        "action": "DoNothing",
+        "post_delay": 1500,
+        "timeout": 6000,
+        "next": ["HomeFarmApproachField", "HomeFarmSkipGarden"]
+    },
+    "HomeFarmSkipGarden": {
+        "recognition": "And",
+        "all_of": ["HomeFarmInspectGarden"],
+        "action": "DoNothing",
+        "post_delay": 0,
+        "next": []
     },
     "HomeFarmApproachField": {
         "recognition": "And",
-        "all_of": ["HomeFarmSeedHud", "HomeFarmShopHeading"],
+        "all_of": ["HomeFarmInspectGarden", "HomeFarmHarvestMarker"],
         "action": {
             "type": "Custom",
             "param": {"custom_action": "home_farm", "custom_action_param": {"stage": "approach"}}
@@ -240,8 +255,8 @@
     },
     "HomeFarmGrowingTile": {
         "recognition": "TemplateMatch",
-        "template": "HomeFarm/growing_tile.png",
-        "roi": [-280, 600, 180, 107],
+        "template": ["HomeFarm/growing_tile.png", "HomeFarm/growing_tile_control.png"],
+        "roi": [-280, 600, 205, 110],
         "threshold": 0.93,
         "green_mask": true
     }

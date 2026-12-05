@@ -211,12 +211,22 @@ bool launch(MaaContext *ctx, const json::value &p)
     }
     log("LaunchGame", "game window found; starting entry=" + entry);
     Child child(hwnd, entry, mouse, keyboard);
+    const int entry_timeout = integer(p, "game_entry_timeout_ms", 180000, 1, 900000);
+    const auto entry_deadline = Clock::now() + std::chrono::milliseconds(entry_timeout);
     while (child.running())
     {
-        if (MaaTaskerStopping(tasker) || !IsWindow(hwnd))
+        if (MaaTaskerStopping(tasker))
         {
             child.stop();
             return true;
+        }
+        const bool window_closed = !IsWindow(hwnd);
+        if (window_closed || Clock::now() >= entry_deadline)
+        {
+            child.stop();
+            log("LaunchGame", window_closed ? "game window closed before entry confirmation"
+                                            : "game entry confirmation timed out");
+            return false;
         }
         sleep(100);
     }

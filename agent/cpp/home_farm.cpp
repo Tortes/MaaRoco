@@ -140,6 +140,10 @@ public:
 
     void approach_field()
     {
+        capture();
+        if (!confirm_harvest_marker())
+            throw std::runtime_error("Mature crop marker is no longer visible at the garden entrance");
+
         int travel = 0;
         int missing = 0;
         bool harvested = false;
@@ -148,13 +152,15 @@ public:
             capture();
             if (!find(seed_hud))
                 throw std::runtime_error("Lost garden seed HUD while approaching the field");
-            if (travel >= 3250 && !harvested && find(harvest_marker))
+            if (travel >= 3250 && !harvested)
             {
+                if (!confirm_harvest_marker())
+                    throw std::runtime_error("Mature crop marker disappeared before harvest");
                 harvest();
                 harvested = true;
                 continue;
             }
-            if (settled_plot() != Plot::outside)
+            if (harvested && settled_plot() != Plot::outside)
                 return;
             if (find(shop_heading))
                 missing = 0;
@@ -378,6 +384,15 @@ private:
         delay(190);
         capture();
         return plot();
+    }
+
+    bool confirm_harvest_marker()
+    {
+        if (find(harvest_marker))
+            return true;
+        delay(190);
+        capture();
+        return find(harvest_marker).has_value();
     }
 
     void harvest()
