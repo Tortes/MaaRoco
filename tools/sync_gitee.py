@@ -289,10 +289,18 @@ class Mirror:
             for asset in release["assets"]:
                 path, digest = self.download(release, asset, directory)
                 hashes.append(f"{digest}  {path.name}")
-                for part in split_asset(path, asset_part_size(path.name)):
+                parts = split_asset(path, asset_part_size(path.name))
+                for part in parts:
                     if part != path:
                         hashes.append(f"{checksum(part)}  {part.name}")
-                    self.upload(target["id"], part, existing)
+                if len(parts) == 1:
+                    self.upload(target["id"], path, existing)
+                else:
+                    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:
+                        uploads = [executor.submit(self.upload, target["id"], part, existing)
+                                   for part in parts]
+                        for upload in uploads:
+                            upload.result()
             notes = directory / "GITEE_DOWNLOAD.md"
             notes.write_text(download_notes(release), encoding="utf-8", newline="\n")
             sums = directory / "SHA256SUMS-Gitee.txt"
