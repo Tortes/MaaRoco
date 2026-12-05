@@ -38,6 +38,13 @@ class SplitReleaseTest(unittest.TestCase):
             self.assertEqual(sync_gitee.asset_parts({"name": "a.zip", "size": 11}),
                              [("a.zip.001", 5), ("a.zip.002", 5), ("a.zip.003", 1)])
 
+    def test_windows_installers_have_smaller_parts(self):
+        name = "MaaRoco-win-x86_64-v0.2.20.zip"
+        self.assertEqual(sync_gitee.asset_parts({"name": name, "size": 8_000_003}),
+                         [(name + ".001", 8_000_000), (name + ".002", 3)])
+        self.assertEqual(sync_gitee.asset_parts({"name": "MaaRoco-macos-x86_64.zip", "size": 8_000_003}),
+                         [("MaaRoco-macos-x86_64.zip", 8_000_003)])
+
     def test_rejects_asset_path_traversal(self):
         for name in ("../outside", "a/b", "a\\b", "..", "a\nb"):
             with self.subTest(name=name), self.assertRaises(ValueError):

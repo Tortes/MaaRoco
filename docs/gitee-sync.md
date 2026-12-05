@@ -21,7 +21,8 @@ Gitee 仓库附件总配额为 1 GB。镜像保留按发布时间确定的最新
 
 ## 下载大文件
 
-Gitee 当前返回的单附件上限为 100 MB。超过 95 MB 的原始文件按字节拆为
+为降低传输中断的影响，Windows 安装包以 8 MB 为分卷上限流式上传，其他
+大文件仍以 95 MB 为上限。超过上限的文件按字节拆为
 `文件名.001`、`文件名.002` 等分卷，其他附件保留原文件名。
 每个 Release 附带 `GITEE_DOWNLOAD.md` 合并步骤和 `SHA256SUMS-Gitee.txt`
 校验值。合并后的原始文件与 GitHub 发布文件完全一致。
@@ -38,7 +39,7 @@ Gitee 当前返回的单附件上限为 100 MB。超过 95 MB 的原始文件按
 只有当前最新正式版或最新预览版会保留镜像附件。
 运行报告保留为 Actions Artifact。
 
-本地需要 Python、`requests`、已认证的 `gh` 和环境变量 `GITEE_TOKEN`：
+本地需要 Python、`requests`、`requests-toolbelt`、已认证的 `gh` 和环境变量 `GITEE_TOKEN`：
 
 ```sh
 python tools/sync_gitee.py --tag v0.2.16 --cache-dir /path/to/release-cache

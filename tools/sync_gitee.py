@@ -18,6 +18,7 @@ import time
 from urllib.parse import quote
 
 PART_SIZE = 95_000_000
+WINDOWS_PART_SIZE = 8_000_000
 MARKER = "<!-- gitee-sync-source: "
 
 
@@ -35,12 +36,20 @@ def safe_name(name):
     return name
 
 
+def asset_part_size(name):
+    # GitHub's runner repeatedly stalled while writing complete Windows archives.
+    if name.startswith("MaaRoco-win-") and name.endswith(".zip"):
+        return WINDOWS_PART_SIZE
+    return PART_SIZE
+
+
 def asset_parts(asset):
     name, size = safe_name(asset["name"]), asset["size"]
-    if size <= PART_SIZE:
+    limit = asset_part_size(name)
+    if size <= limit:
         return [(name, size)]
-    return [(f"{name}.{index + 1:03}", min(PART_SIZE, size - offset))
-            for index, offset in enumerate(range(0, size, PART_SIZE))]
+    return [(f"{name}.{index + 1:03}", min(limit, size - offset))
+            for index, offset in enumerate(range(0, size, limit))]
 
 
 def split_asset(path, size_limit=PART_SIZE):
@@ -64,7 +73,7 @@ def fingerprint(release):
 
 
 def download_notes(release):
-    lines = ["# Gitee 分卷下载说明", "", "Gitee 单附件上限为 100 MB，大文件已按 95 MB 分卷。",
+    lines = ["# Gitee 分卷下载说明", "", "Windows 安装包按 8 MB 分卷，其他大文件按 95 MB 分卷。",
              "下载同一个安装包的全部分卷到同一目录，合并后得到与 GitHub 完全相同的原始文件。",
              "不要分别解压分卷。合并完成并通过 SHA-256 校验后，再解压原始 ZIP。", ""]
     for asset in release["assets"]:
@@ -100,7 +109,7 @@ def release_body(release, complete=False):
     body = release["body"] or ""
     if any(len(asset_parts(asset)) > 1 for asset in release["assets"]):
         body += ("\n\n---\n### Gitee 下载说明\n\n"
-                 "Gitee 单附件上限为 100 MB，安装包已按 95 MB 分卷。"
+                 "Windows 安装包按 8 MB 分卷，其他大文件按 95 MB 分卷。"
                  "请下载同名的全部 `.001`、`.002` 等分卷，按照附件 "
                  "`GITEE_DOWNLOAD.md` 合并，再用 `SHA256SUMS-Gitee.txt` 校验并解压。\n\n"
                  f"也可下载 [GitHub 原始完整包]({release['html_url']})。\n")
@@ -188,6 +197,8 @@ class Mirror:
         return self.list_all(f"/releases/{release_id}/attach_files")
 
     def upload(self, release_id, path, existing):
+        from requests_toolbelt import MultipartEncoder
+
         name, size = path.name, path.stat().st_size
         match = next((item for item in existing if item["name"] == name), None)
         if match:
@@ -198,9 +209,11 @@ class Mirror:
             print(f"UPLOAD {name} ({size / 1_000_000:.1f} MB)", flush=True)
             try:
                 with path.open("rb") as source:
+                    body = MultipartEncoder(fields={"file": (name, source, "application/octet-stream")})
                     response = self.http.post(
-                        self.api_url + f"/releases/{release_id}/attach_files", headers=self.headers,
-                        files={"file": (name, source, "application/octet-stream")}, timeout=(180, 900))
+                        self.api_url + f"/releases/{release_id}/attach_files",
+                        headers={**self.headers, "Content-Type": body.content_type},
+                        data=body, timeout=(60, 180))
             except (self.http.exceptions.ConnectionError, self.http.exceptions.Timeout) as error:
                 failure = str(error).replace(self.token, "[redacted]")
             else:
@@ -276,7 +289,7 @@ class Mirror:
             for asset in release["assets"]:
                 path, digest = self.download(release, asset, directory)
                 hashes.append(f"{digest}  {path.name}")
-                for part in split_asset(path):
+                for part in split_asset(path, asset_part_size(path.name)):
                     if part != path:
                         hashes.append(f"{checksum(part)}  {part.name}")
                     self.upload(target["id"], part, existing)

@@ -178,9 +178,7 @@ jobs:
 
       - uses: actions/cache@v4
         with:
-          path: |
-            build/frontend/cargo
-            build/frontend/MXU/src-tauri/target
+          path: build/frontend/cargo
           key: mxu-win-x64-${{ hashFiles('frontend.lock.json', 'tools/frontend/mxu.patch') }}
           restore-keys: mxu-win-x64-
 
