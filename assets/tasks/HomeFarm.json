@@ -1,0 +1,13 @@
+{
+    "task": [
+        {
+            "name": "HomeFarm",
+            "label": "$task.HomeFarm.label",
+            "entry": "HomeFarmStart",
+            "description": "$task.HomeFarm.description",
+            "default_check": false,
+            "controller": ["Win32-Interception"],
+            "group": ["assist"]
+        }
+    ]
+}

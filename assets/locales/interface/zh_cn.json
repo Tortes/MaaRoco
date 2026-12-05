@@ -11,6 +11,8 @@
     "group.assist.label": "辅助功能",
     "task.SendEgg.label": "赠送精灵蛋",
     "task.SendEgg.description": "在游戏内打开动作菜单，并将“赠送精灵蛋”放在 F1。启动后自动按 F1、赠送当前选中的蛋并确认。右下角图标恢复后继续，背包没有可赠送的蛋时关闭页面并结束。",
+    "task.HomeFarm.label": "家园农场",
+    "task.HomeFarm.description": "使用简体中文游戏界面。从地图传送到家园室内，巡视并拾取精灵蛋、收集灵感，再经传送门前往种植园。使用 1 号位精灵收取成熟作物，用当前选中的种子种植可用田块。",
     "task.LaunchGame.label": "启动游戏（WeGame）",
     "task.LaunchGame.description": "拉起 WeGame，按所选登录源切换 QQ/微信并点击“启动”，等待游戏窗口后点击“进入世界”，确认进入后结束任务。单任务模式点击即可运行；任务队列模式可排在其它任务之前。仅使用 Interception，自动连接桌面和游戏窗口，无需配置启动器控制器。",
     "option.WeGamePath.label": "WeGame 路径",

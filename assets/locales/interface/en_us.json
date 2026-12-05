@@ -11,6 +11,8 @@
     "group.assist.label": "Assist",
     "task.SendEgg.label": "Gift Pet Eggs",
     "task.SendEgg.description": "Open the in-game action menu with Gift Pet Egg assigned to F1. The task presses F1, gifts the selected egg, and confirms. It repeats when the bottom-right icon returns to its ready state and closes the inventory when no eggs are available.",
+    "task.HomeFarm.label": "Home Farm",
+    "task.HomeFarm.description": "Uses the Simplified Chinese game UI. Teleports indoors to pick up pet eggs and collect inspiration, then takes the portal to the garden. Harvests ripe crops with the pet in slot 1 and plants available plots with the currently selected seed.",
     "task.LaunchGame.label": "Launch Game (WeGame)",
     "task.LaunchGame.description": "Opens WeGame, switches to the selected QQ or WeChat login source, clicks Start, waits for Roco Kingdom: World, clicks Enter World, and then finishes. Click it in single-task mode, or place it before other tasks in queue mode. Interception connects to the desktop and game window automatically; no launcher controller setup is needed.",
     "option.WeGamePath.label": "WeGame Path",

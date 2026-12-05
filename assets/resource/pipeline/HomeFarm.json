@@ -1,0 +1,248 @@
+{
+    "HomeFarmStart": {
+        "post_delay": 0,
+        "timeout": 6000,
+        "next": [
+            "HomeFarmEnterRoom",
+            "HomeFarmOpenPanel",
+            "HomeFarmSelectContinent",
+            "HomeFarmOpenRegionPicker",
+            "HomeFarmOpenMap"
+        ]
+    },
+    "HomeFarmOpenMap": {
+        "recognition": "And",
+        "all_of": ["HomeFarmGameplay"],
+        "action": {"type": "ClickKey", "param": {"key": 77}},
+        "post_delay": 0,
+        "timeout": 6000,
+        "next": ["HomeFarmOpenPanel", "HomeFarmOpenRegionPicker"]
+    },
+    "HomeFarmOpenRegionPicker": {
+        "recognition": "TemplateMatch",
+        "template": ["HomeFarm/room_region_picker.png", "HomeFarm/farm_region_picker.png"],
+        "roi": [60, -72, 160, 55],
+        "threshold": 0.9,
+        "action": "Click",
+        "post_delay": 0,
+        "timeout": 3000,
+        "next": ["HomeFarmSelectContinent"]
+    },
+    "HomeFarmSelectContinent": {
+        "recognition": "TemplateMatch",
+        "template": "HomeFarm/continent_option.png",
+        "roi": [64, -390, 145, 316],
+        "threshold": 0.82,
+        "action": "Click",
+        "post_delay": 0,
+        "timeout": 6000,
+        "next": ["HomeFarmOpenPanel"]
+    },
+    "HomeFarmOpenPanel": {
+        "recognition": "And",
+        "all_of": [
+            {
+                "recognition": "TemplateMatch",
+                "template": "HomeFarm/world_map.png",
+                "roi": [48, 0, 108, 69],
+                "threshold": 0.91
+            },
+            {
+                "recognition": "TemplateMatch",
+                "template": "HomeFarm/home_button.png",
+                "roi": [-150, -82, 90, 76],
+                "threshold": 0.88
+            }
+        ],
+        "box_index": 1,
+        "action": {"type": "Click", "param": {"target_offset": [12, 9, -24, -18]}},
+        "post_delay": 0,
+        "timeout": 6000,
+        "next": ["HomeFarmEnterRoom"]
+    },
+    "HomeFarmEnterRoom": {
+        "recognition": "TemplateMatch",
+        "template": "HomeFarm/indoor_button.png",
+        "roi": [-475, -90, 230, 75],
+        "threshold": 0.92,
+        "action": "Click",
+        "post_delay": 0,
+        "timeout": 25000,
+        "next": ["HomeFarmCollectRoom"]
+    },
+    "HomeFarmCollectRoom": {
+        "recognition": "And",
+        "all_of": ["HomeFarmGameplay", "HomeFarmRoomSpawn"],
+        "action": {
+            "type": "Custom",
+            "param": {"custom_action": "home_farm", "custom_action_param": {"stage": "collect"}}
+        },
+        "pre_delay": 400,
+        "post_delay": 0,
+        "next": ["HomeFarmFindDoor"]
+    },
+    "HomeFarmFindDoor": {
+        "action": {
+            "type": "Custom",
+            "param": {"custom_action": "home_farm", "custom_action_param": {"stage": "find_door"}}
+        },
+        "post_delay": 0,
+        "next": ["HomeFarmEnterGarden"]
+    },
+    "HomeFarmEnterGarden": {
+        "recognition": "And",
+        "all_of": ["HomeFarmDoorPrompt"],
+        "action": {"type": "ClickKey", "param": {"key": 70}},
+        "post_delay": 0,
+        "timeout": 25000,
+        "next": ["HomeFarmApproachField"]
+    },
+    "HomeFarmApproachField": {
+        "recognition": "And",
+        "all_of": ["HomeFarmSeedHud", "HomeFarmShopHeading"],
+        "action": {
+            "type": "Custom",
+            "param": {"custom_action": "home_farm", "custom_action_param": {"stage": "approach"}}
+        },
+        "pre_delay": 400,
+        "post_delay": 0,
+        "next": ["HomeFarmPlantField"]
+    },
+    "HomeFarmPlantField": {
+        "action": {
+            "type": "Custom",
+            "param": {"custom_action": "home_farm", "custom_action_param": {"stage": "plant"}}
+        },
+        "post_delay": 0
+    },
+    "HomeFarmGameplay": {
+        "recognition": "TemplateMatch",
+        "template": "HomeFarm/world_hud.png",
+        "roi": [155, -77, 95, 68],
+        "threshold": 0.91,
+        "method": 3,
+        "green_mask": true
+    },
+    "HomeFarmRoomSpawn": {
+        "recognition": "TemplateMatch",
+        "template": [
+            "HomeFarm/room_spawn.png",
+            "HomeFarm/room_spawn_reference.png",
+            "HomeFarm/room_owl.png",
+            "HomeFarm/room_owl_high.png"
+        ],
+        "roi": [792, 73, 485, 245],
+        "threshold": 0.84
+    },
+    "HomeFarmDoorHeading": {
+        "recognition": "TemplateMatch",
+        "template": "HomeFarm/door_heading.png",
+        "roi": [506, 16, 343, 28],
+        "threshold": 0.78
+    },
+    "HomeFarmDoorGlow": {
+        "recognition": "ColorMatch",
+        "method": 40,
+        "lower": [31, 82, 194],
+        "upper": [80, 255, 255],
+        "roi": [105, 57, 1115, 318],
+        "connected": true,
+        "order_by": "Score",
+        "count": 1100
+    },
+    "HomeFarmShopHeading": {
+        "recognition": "TemplateMatch",
+        "template": "HomeFarm/farm_shop_heading.png",
+        "roi": [524, 16, 316, 28],
+        "threshold": 0.82
+    },
+    "HomeFarmDoorPrompt": {
+        "recognition": "TemplateMatch",
+        "template": "HomeFarm/door_prompt.png",
+        "roi": [739, 359, 200, 43],
+        "threshold": 0.91
+    },
+    "HomeFarmEggPrompt": {
+        "recognition": "TemplateMatch",
+        "template": "HomeFarm/egg_prompt.png",
+        "roi": [739, 359, 200, 43],
+        "threshold": 0.92
+    },
+    "HomeFarmInspirationPrompt": {
+        "recognition": "TemplateMatch",
+        "template": "HomeFarm/inspiration_prompt.png",
+        "roi": [739, 359, 200, 43],
+        "threshold": 0.92
+    },
+    "HomeFarmCollectionReward": {
+        "recognition": "TemplateMatch",
+        "template": "HomeFarm/collection_reward.png",
+        "roi": [515, 214, 300, 108],
+        "threshold": 0.91
+    },
+    "HomeFarmRecallDialog": {
+        "recognition": "And",
+        "all_of": [
+            {
+                "recognition": "TemplateMatch",
+                "template": "HomeFarm/recall_dialog.png",
+                "roi": [430, 358, 458, 65],
+                "threshold": 0.93
+            },
+            {
+                "recognition": "TemplateMatch",
+                "template": "HomeFarm/recall_cancel.png",
+                "roi": [485, 568, 162, 90],
+                "threshold": 0.93
+            }
+        ],
+        "box_index": 1
+    },
+    "HomeFarmInspirationMarker": {
+        "recognition": "TemplateMatch",
+        "template": [
+            "HomeFarm/inspiration_marker_18.png",
+            "HomeFarm/inspiration_marker_24.png",
+            "HomeFarm/inspiration_marker_30.png",
+            "HomeFarm/inspiration_marker.png",
+            "HomeFarm/inspiration_marker_42.png",
+            "HomeFarm/inspiration_marker_51.png"
+        ],
+        "roi": [104, 54, 1090, 369],
+        "threshold": 0.91,
+        "green_mask": true
+    },
+    "HomeFarmSeedHud": {
+        "recognition": "TemplateMatch",
+        "template": "HomeFarm/farm_seed_hud.png",
+        "roi": [-75, 522, 72, 72],
+        "threshold": 0.96,
+        "method": 3,
+        "green_mask": true
+    },
+    "HomeFarmHarvestMarker": {
+        "recognition": "TemplateMatch",
+        "template": [
+            "HomeFarm/harvest_marker_29.png",
+            "HomeFarm/harvest_marker.png",
+            "HomeFarm/harvest_marker_36.png",
+            "HomeFarm/harvest_marker_43.png"
+        ],
+        "roi": [155, 175, 945, 233],
+        "threshold": 0.88,
+        "green_mask": true
+    },
+    "HomeFarmPlantPrompt": {
+        "recognition": "TemplateMatch",
+        "template": "HomeFarm/plant_prompt.png",
+        "roi": [739, 359, 200, 43],
+        "threshold": 0.92
+    },
+    "HomeFarmGrowingTile": {
+        "recognition": "TemplateMatch",
+        "template": "HomeFarm/growing_tile.png",
+        "roi": [-280, 600, 180, 107],
+        "threshold": 0.93,
+        "green_mask": true
+    }
+}

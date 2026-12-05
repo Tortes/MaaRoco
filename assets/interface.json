@@ -57,6 +57,7 @@
         "tasks/RandomThrow.json",
         "tasks/RandomThrowCombo.json",
         "tasks/TargetPetThrow.json",
-        "tasks/SendEgg.json"
+        "tasks/SendEgg.json",
+        "tasks/HomeFarm.json"
     ]
 }

@@ -43,6 +43,8 @@ MaaBool MAA_CALL action(MaaContext *ctx, MaaTaskId task_id, const char *, const 
             return shiny_guard(ctx, "FlowerSeedBattleShinyMarker");
         if (op == "launch_game_wait_and_run")
             return roco::launch(ctx, p);
+        if (op == "home_farm")
+            return roco::home_farm(ctx, p);
         if (op == "target_pet_explore" || op == "yueya_xuexiong_explore")
             return roco::explore(ctx, task_id, p, op == "yueya_xuexiong_explore");
         if (op == "yueya_xuexiong_aim_and_throw")
@@ -107,7 +109,7 @@ int main(int argc, char **argv)
     std::string logs = "./debug";
     MaaGlobalSetOption(MaaGlobalOption_LogDir, logs.data(), logs.size());
     for (auto name : {"launch_game_wait_and_run", "battle_focused_key", "target_pet_explore", "yueya_xuexiong_explore",
-                      "yueya_xuexiong_aim_and_throw", "battle_shiny_guard", "flower_shiny_guard"})
+                      "yueya_xuexiong_aim_and_throw", "battle_shiny_guard", "flower_shiny_guard", "home_farm"})
         if (!MaaAgentServerRegisterCustomAction(name, action, nullptr))
             return 3;
     if (!MaaAgentServerRegisterCustomRecognition("yueya_xuexiong_blue", recognition, nullptr))
