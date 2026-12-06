@@ -1,10 +1,126 @@
 #include "actions.h"
+#include <iterator>
+#include <memory>
 #include <stdexcept>
+#include <string_view>
+#include <type_traits>
 
 namespace roco
 {
 namespace
 {
+using RegistryKey = std::unique_ptr<std::remove_pointer_t<HKEY>, decltype(&RegCloseKey)>;
+
+RegistryKey open_key(HKEY root, const wchar_t *subkey, REGSAM view)
+{
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(root, subkey, 0, KEY_READ | view, &key) != ERROR_SUCCESS)
+        key = nullptr;
+    return RegistryKey(key, RegCloseKey);
+}
+
+std::wstring registry_string(HKEY key, const wchar_t *name)
+{
+    constexpr DWORD flags = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ;
+    DWORD bytes = 0;
+    if (RegGetValueW(key, nullptr, name, flags, nullptr, nullptr, &bytes) != ERROR_SUCCESS || bytes == 0)
+        return {};
+    std::wstring value((bytes + sizeof(wchar_t) - 1) / sizeof(wchar_t), L'\0');
+    bytes = static_cast<DWORD>(value.size() * sizeof(wchar_t));
+    if (RegGetValueW(key, nullptr, name, flags, nullptr, value.data(), &bytes) != ERROR_SUCCESS)
+        return {};
+    value.resize(std::char_traits<wchar_t>::length(value.c_str()));
+    return value;
+}
+
+std::wstring_view trim(std::wstring_view value)
+{
+    const auto first = value.find_first_not_of(L" \t\r\n");
+    if (first == std::wstring_view::npos)
+        return {};
+    return value.substr(first, value.find_last_not_of(L" \t\r\n") - first + 1);
+}
+
+std::filesystem::path path_from_string(std::wstring_view value)
+{
+    value = trim(value);
+    if (value.size() >= 2 && value.front() == L'"' && value.back() == L'"')
+        value = value.substr(1, value.size() - 2);
+    return std::filesystem::path(value);
+}
+
+std::filesystem::path icon_path(std::wstring_view value)
+{
+    // DisplayIcon can end with a signed resource index, even when its path contains commas.
+    const auto comma = value.find_last_of(L',');
+    if (comma != std::wstring_view::npos)
+    {
+        auto index = trim(value.substr(comma + 1));
+        if (!index.empty() && (index.front() == L'-' || index.front() == L'+'))
+            index.remove_prefix(1);
+        if (!index.empty() && index.find_first_not_of(L"0123456789") == std::wstring_view::npos)
+            value = value.substr(0, comma);
+    }
+    return path_from_string(value);
+}
+
+bool is_wegame_executable(const std::filesystem::path &path)
+{
+    std::error_code error;
+    return path.is_absolute() && _wcsicmp(path.filename().c_str(), L"wegame.exe") == 0 &&
+           std::filesystem::is_regular_file(path, error);
+}
+
+std::filesystem::path registered_wegame(REGSAM view)
+{
+    constexpr auto app_path = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\wegame.exe";
+    if (auto key = open_key(HKEY_LOCAL_MACHINE, app_path, view))
+        if (auto path = path_from_string(registry_string(key.get(), nullptr)); is_wegame_executable(path))
+            return path;
+
+    auto key = open_key(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall", view);
+    if (!key)
+        return {};
+    for (DWORD i = 0;; ++i)
+    {
+        wchar_t name[256]{};
+        DWORD size = static_cast<DWORD>(std::size(name));
+        if (RegEnumKeyExW(key.get(), i, name, &size, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS)
+            break;
+        const auto entry = open_key(key.get(), name, view);
+        if (!entry)
+            continue;
+        const auto label = registry_string(entry.get(), L"DisplayName");
+        if (_wcsicmp(label.c_str(), L"WeGame") != 0 && _wcsicmp(label.c_str(), L"腾讯WeGame") != 0 &&
+            _wcsicmp(label.c_str(), L"腾讯 WeGame") != 0)
+            continue;
+        const auto folder = path_from_string(registry_string(entry.get(), L"InstallLocation"));
+        for (const auto &path : {icon_path(registry_string(entry.get(), L"DisplayIcon")), folder / L"wegame.exe"})
+            if (is_wegame_executable(path))
+                return path;
+    }
+    return {};
+}
+
+std::filesystem::path discover_wegame()
+{
+    constexpr REGSAM views[] = {KEY_WOW64_64KEY, KEY_WOW64_32KEY};
+    for (auto view : views)
+        if (auto path = registered_wegame(view); !path.empty())
+            return path;
+
+    auto key = open_key(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion", KEY_WOW64_64KEY);
+    if (key)
+        for (const auto *name : {L"ProgramFilesDir", L"ProgramFilesDir (x86)"})
+        {
+            const auto folder = path_from_string(registry_string(key.get(), name));
+            for (const auto *relative : {L"WeGame/wegame.exe", L"Tencent/WeGame/wegame.exe"})
+                if (auto path = folder / relative; is_wegame_executable(path))
+                    return path;
+        }
+    return {};
+}
+
 std::wstring quote(const std::wstring &s)
 {
     std::wstring result = L"\"";
@@ -29,12 +145,14 @@ std::wstring quote(const std::wstring &s)
 struct Child
 {
     HANDLE process = nullptr, input = nullptr, job = nullptr;
-    Child(HWND hwnd, const std::string &entry, int mouse, int keyboard)
+    Child(HWND hwnd, const std::string &entry, int mouse, int keyboard, const std::string &launcher_process = {})
     {
         auto exe = executable_path().parent_path() / L"MaaRocoRunner.exe";
         std::wstring command = quote(exe.wstring()) + L" --hwnd " + std::to_wstring(reinterpret_cast<uintptr_t>(hwnd)) +
                                L" --entry " + quote(wide(entry)) + L" --mouse-method " + std::to_wstring(mouse) +
                                L" --keyboard-method " + std::to_wstring(keyboard);
+        if (!launcher_process.empty())
+            command += L" --launcher-process " + quote(wide(launcher_process));
         SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
         HANDLE read = nullptr;
         if (!CreatePipe(&read, &input, &sa, 0))
@@ -123,6 +241,29 @@ struct Child
     }
 };
 } // namespace
+
+bool prepare_wegame(MaaContext *ctx, const json::value &p)
+{
+    const auto configured = p.get("exec", std::string());
+    auto path = path_from_string(wide(configured));
+    if (!is_wegame_executable(path))
+    {
+        if (!configured.empty())
+            log("LaunchGame", "无法使用配置的 WeGame 路径，开始自动查找 " + configured);
+        path = discover_wegame();
+        if (path.empty())
+        {
+            log("LaunchGame", "未找到 WeGame，请在启动游戏任务中填写 wegame.exe 的完整路径");
+            return false;
+        }
+    }
+    const auto executable = utf8(path.native());
+    log("LaunchGame", "使用 WeGame " + executable);
+    json::value override = json::object{};
+    override["LaunchGameOpenWeGame"]["action"]["param"]["exec"] = executable;
+    return MaaContextOverridePipeline(ctx, override.dumps().c_str());
+}
+
 bool launch(MaaContext *ctx, const json::value &p)
 {
     auto tasker = MaaContextGetTasker(ctx);
@@ -210,7 +351,7 @@ bool launch(MaaContext *ctx, const json::value &p)
         return false;
     }
     log("LaunchGame", "game window found; starting entry=" + entry);
-    Child child(hwnd, entry, mouse, keyboard);
+    Child child(hwnd, entry, mouse, keyboard, wp);
     const int entry_timeout = integer(p, "game_entry_timeout_ms", 180000, 1, 900000);
     const auto entry_deadline = Clock::now() + std::chrono::milliseconds(entry_timeout);
     while (child.running())

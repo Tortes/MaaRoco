@@ -43,6 +43,7 @@ add_executable(MaaRocoAgent cpp/main.cpp ${ROCO_LAUNCH} cpp/target_pet.cpp cpp/h
 target_link_libraries(MaaRocoAgent PRIVATE roco_common MaaAgentServer)
 set(ROCO_INSTALL_TARGETS MaaRocoAgent)
 if(WIN32)
+  target_link_libraries(MaaRocoAgent PRIVATE advapi32)
   add_executable(MaaRocoRunner cpp/runner.cpp)
   target_link_libraries(MaaRocoRunner PRIVATE roco_common MaaFramework)
   list(APPEND ROCO_INSTALL_TARGETS MaaRocoRunner)

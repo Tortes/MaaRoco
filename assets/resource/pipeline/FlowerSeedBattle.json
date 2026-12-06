@@ -4,13 +4,179 @@
         "action": "DoNothing",
         "post_delay": 0,
         "rate_limit": 300,
-        "timeout": -1,
+        "timeout": 10000,
         "next": [
             "FlowerSeedBattleShinyMarker",
             "FlowerSeedBattleResultVisible",
             "FlowerSeedBattleStepEndPrompt",
-            "FlowerSeedBattleStep1ChallengePrompt"
+            "FlowerSeedBattleResetList",
+            "FlowerSeedBattleSelectRareSeeds",
+            "FlowerSeedBattleOpenChallengeList",
+            "FlowerSeedBattleOpenHandbook"
         ]
+    },
+    "FlowerSeedBattleWorldHud": {
+        "recognition": "TemplateMatch",
+        "template": "FlowerSeedBattle/world_handbook_shortcut.png",
+        "roi": [-238, 55, 64, 37],
+        "threshold": 0.9,
+        "green_mask": true
+    },
+    "FlowerSeedBattleOpenHandbook": {
+        "recognition": "And",
+        "all_of": ["FlowerSeedBattleWorldHud"],
+        "action": {"type": "ClickKey", "param": {"key": 114}},
+        "post_delay": 0,
+        "timeout": 8000,
+        "next": ["FlowerSeedBattleResetList", "FlowerSeedBattleSelectRareSeeds", "FlowerSeedBattleOpenChallengeList"]
+    },
+    "FlowerSeedBattleOpenChallengeList": {
+        "recognition": "And",
+        "all_of": [
+            {
+                "recognition": "TemplateMatch",
+                "template": "FlowerSeedBattle/handbook_title.png",
+                "roi": [105, 0, 115, 43],
+                "threshold": 0.88
+            },
+            {
+                "recognition": "TemplateMatch",
+                "template": "FlowerSeedBattle/challenge_icon.png",
+                "roi": [68, 150, 76, 78],
+                "threshold": 0.86
+            }
+        ],
+        "box_index": 1,
+        "action": {"type": "Click", "param": {"target_offset": [10, 8, -20, -16]}},
+        "post_delay": 0,
+        "timeout": 8000,
+        "next": ["FlowerSeedBattleResetList", "FlowerSeedBattleSelectRareSeeds"]
+    },
+    "FlowerSeedBattleSelectRareSeeds": {
+        "recognition": "And",
+        "all_of": [
+            {
+                "recognition": "TemplateMatch",
+                "template": "FlowerSeedBattle/challenge_title.png",
+                "roi": [108, 23, 80, 41],
+                "threshold": 0.88
+            },
+            {
+                "recognition": "TemplateMatch",
+                "template": "FlowerSeedBattle/rare_seed_label.png",
+                "roi": [265, 15, 116, 48],
+                "threshold": 0.82
+            }
+        ],
+        "box_index": 1,
+        "action": "Click",
+        "post_delay": 0,
+        "timeout": 8000,
+        "next": ["FlowerSeedBattleResetList"]
+    },
+    "FlowerSeedBattleRareSeedList": {
+        "recognition": "TemplateMatch",
+        "template": "FlowerSeedBattle/rare_seed_tab.png",
+        "roi": [253, 4, 143, 65],
+        "threshold": 0.91
+    },
+    "FlowerSeedBattleResetList": {
+        "recognition": "And",
+        "all_of": ["FlowerSeedBattleRareSeedList"],
+        "action": {"type": "Scroll", "param": {"target": [640, 330], "dy": 2400}},
+        "post_delay": 650,
+        "timeout": 5000,
+        "next": ["FlowerSeedBattleFindSelectedSeed"]
+    },
+    "FlowerSeedBattleSmilingStar": {
+        "recognition": "TemplateMatch",
+        "template": "FlowerSeedBattle/smiling_star.png",
+        "roi": [218, 88, 68, 623],
+        "threshold": 0.86,
+        "order_by": "Vertical",
+        "index": 0
+    },
+    "FlowerSeedBattleFindSelectedSeed": {
+        "recognition": "And",
+        "all_of": ["FlowerSeedBattleRareSeedList", "FlowerSeedBattleSmilingStar"],
+        "box_index": 1,
+        "post_delay": 0,
+        "timeout": 5000,
+        "next": ["FlowerSeedBattleTeleport"]
+    },
+    "FlowerSeedBattleTeleport": {
+        "recognition": "TemplateMatch",
+        "template": "FlowerSeedBattle/teleport_label.png",
+        "roi": "FlowerSeedBattleFindSelectedSeed",
+        "roi_offset": [470, -23, 2000, 46],
+        "threshold": 0.84,
+        "action": "Click",
+        "post_delay": 1200,
+        "timeout": 45000,
+        "next": ["FlowerSeedBattleArrived"]
+    },
+    "FlowerSeedBattleArrived": {
+        "recognition": "And",
+        "all_of": ["FlowerSeedBattleWorldHud"],
+        "pre_delay": 0,
+        "post_delay": 5000,
+        "timeout": 8000,
+        "next": ["FlowerSeedBattleStep1ChallengePrompt", "FlowerSeedBattleWalkForward"]
+    },
+    "FlowerSeedBattleWalkForward": {
+        "recognition": "And",
+        "all_of": ["FlowerSeedBattleWorldHud"],
+        "action": {"type": "LongPressKey", "param": {"key": 87, "duration": 300}},
+        "pre_delay": 0,
+        "post_delay": 120,
+        "max_hit": 4,
+        "next": ["FlowerSeedBattleStep1ChallengePrompt", "FlowerSeedBattleWalkForward", "FlowerSeedBattleSweepLeft"]
+    },
+    "FlowerSeedBattleSweepLeft": {
+        "recognition": "And",
+        "all_of": ["FlowerSeedBattleWorldHud"],
+        "action": {"type": "LongPressKey", "param": {"key": 65, "duration": 300}},
+        "pre_delay": 0,
+        "post_delay": 120,
+        "max_hit": 3,
+        "next": ["FlowerSeedBattleStep1ChallengePrompt", "FlowerSeedBattleSweepLeft", "FlowerSeedBattleSweepBack"]
+    },
+    "FlowerSeedBattleSweepBack": {
+        "recognition": "And",
+        "all_of": ["FlowerSeedBattleWorldHud"],
+        "action": {"type": "LongPressKey", "param": {"key": 83, "duration": 300}},
+        "pre_delay": 0,
+        "post_delay": 120,
+        "max_hit": 8,
+        "next": ["FlowerSeedBattleStep1ChallengePrompt", "FlowerSeedBattleSweepBack", "FlowerSeedBattleSweepRight"]
+    },
+    "FlowerSeedBattleSweepRight": {
+        "recognition": "And",
+        "all_of": ["FlowerSeedBattleWorldHud"],
+        "action": {"type": "LongPressKey", "param": {"key": 68, "duration": 300}},
+        "pre_delay": 0,
+        "post_delay": 120,
+        "max_hit": 6,
+        "next": ["FlowerSeedBattleStep1ChallengePrompt", "FlowerSeedBattleSweepRight", "FlowerSeedBattleSweepForward"]
+    },
+    "FlowerSeedBattleSweepForward": {
+        "recognition": "And",
+        "all_of": ["FlowerSeedBattleWorldHud"],
+        "action": {"type": "LongPressKey", "param": {"key": 87, "duration": 300}},
+        "pre_delay": 0,
+        "post_delay": 120,
+        "max_hit": 8,
+        "next": ["FlowerSeedBattleStep1ChallengePrompt", "FlowerSeedBattleSweepForward", "FlowerSeedBattleWalkToCenter"]
+    },
+    "FlowerSeedBattleWalkToCenter": {
+        "recognition": "And",
+        "all_of": ["FlowerSeedBattleWorldHud"],
+        "action": {"type": "LongPressKey", "param": {"key": 65, "duration": 300}},
+        "pre_delay": 0,
+        "post_delay": 120,
+        "max_hit": 3,
+        "timeout": 1800,
+        "next": ["FlowerSeedBattleStep1ChallengePrompt", "FlowerSeedBattleWalkToCenter"]
     },
     "FlowerSeedBattleStep1ChallengePrompt": {
         "recognition": "TemplateMatch",
@@ -387,23 +553,12 @@
         ]
     },
     "FlowerSeedBattleShinyMarker": {
-        "recognition": "TemplateMatch",
-        "template": [
-            "battle_shiny_marker.png",
-            "battle_shiny_marker_34.png",
-            "battle_shiny_marker_32.png",
-            "battle_shiny_marker_30.png"
+        "recognition": "Or",
+        "any_of": [
+            "BattleShinyVariantMarker",
+            "BattleColorfulMarker",
+            "BattleBlackWhiteColorfulMarker"
         ],
-        "roi": [
-            640,
-            100,
-            0,
-            520
-        ],
-        "threshold": 0.9,
-        "order_by": "Score",
-        "method": 5,
-        "green_mask": true,
         "action": "StopTask",
         "pre_delay": 0,
         "post_delay": 0

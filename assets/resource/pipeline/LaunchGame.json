@@ -2,9 +2,25 @@
     "LaunchGameStart": {
         "recognition": "DirectHit",
         "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "launch_game_find_wegame",
+                "custom_action_param": {
+                    "exec": ""
+                }
+            }
+        },
+        "post_delay": 0,
+        "next": [
+            "LaunchGameOpenWeGame"
+        ]
+    },
+    "LaunchGameOpenWeGame": {
+        "recognition": "DirectHit",
+        "action": {
             "type": "Command",
             "param": {
-                "exec": "C:\\Program Files\\WeGame\\wegame.exe",
+                "exec": "",
                 "args": [
                     "/StartFor=2002304"
                 ],

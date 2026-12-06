@@ -7,6 +7,7 @@
             "default_check": false,
             "description": "$task.FlowerSeedBattle.description",
             "option": [
+                "FlowerSeedBattleSeedNumber",
                 "FlowerSeedBattleRound1Skill",
                 "FlowerSeedBattleRound2Skill",
                 "FlowerSeedBattleRound3Skill",
@@ -21,6 +22,18 @@
         }
     ],
     "option": {
+        "FlowerSeedBattleSeedNumber": {
+            "type": "select",
+            "label": "$option.FlowerSeedBattleSeedNumber.label",
+            "description": "$option.FlowerSeedBattleSeedNumber.description",
+            "default_case": "1",
+            "cases": [
+                {"name": "1", "pipeline_override": {"FlowerSeedBattleSmilingStar": {"index": 0}}},
+                {"name": "2", "pipeline_override": {"FlowerSeedBattleSmilingStar": {"index": 1}}},
+                {"name": "3", "pipeline_override": {"FlowerSeedBattleSmilingStar": {"index": 2}}},
+                {"name": "4", "pipeline_override": {"FlowerSeedBattleSmilingStar": {"index": 3}}}
+            ]
+        },
         "FlowerSeedBattleRound1Skill": {
             "type": "select",
             "label": "$option.FlowerSeedBattleRound1Skill.label",

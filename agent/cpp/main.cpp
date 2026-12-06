@@ -41,6 +41,10 @@ MaaBool MAA_CALL action(MaaContext *ctx, MaaTaskId task_id, const char *, const 
             return shiny_guard(ctx, "BattleHostingShinyMarker");
         if (op == "flower_shiny_guard")
             return shiny_guard(ctx, "FlowerSeedBattleShinyMarker");
+#ifdef _WIN32
+        if (op == "launch_game_find_wegame")
+            return roco::prepare_wegame(ctx, p);
+#endif
         if (op == "launch_game_wait_and_run")
             return roco::launch(ctx, p);
         if (op == "home_farm")
@@ -112,6 +116,10 @@ int main(int argc, char **argv)
                       "yueya_xuexiong_aim_and_throw", "battle_shiny_guard", "flower_shiny_guard", "home_farm"})
         if (!MaaAgentServerRegisterCustomAction(name, action, nullptr))
             return 3;
+#ifdef _WIN32
+    if (!MaaAgentServerRegisterCustomAction("launch_game_find_wegame", action, nullptr))
+        return 3;
+#endif
     if (!MaaAgentServerRegisterCustomRecognition("yueya_xuexiong_blue", recognition, nullptr))
         return 3;
     MaaAgentServerAddTaskerSink(task_event, nullptr);

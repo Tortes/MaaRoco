@@ -1,0 +1,48 @@
+{
+    "BattleShinyVariantMarker": {
+        "recognition": "TemplateMatch",
+        "template": [
+            "battle_shiny_marker.png",
+            "battle_shiny_marker_34.png",
+            "battle_shiny_marker_32.png",
+            "battle_shiny_marker_30.png"
+        ],
+        "roi": [640, 100, 0, 520],
+        "threshold": 0.9,
+        "order_by": "Score",
+        "method": 5,
+        "green_mask": true
+    },
+    "BattleColorfulMarker": {
+        "recognition": "TemplateMatch",
+        "template": [
+            "BattleRareMarkers/colorful-17.png",
+            "BattleRareMarkers/colorful-19.png",
+            "BattleRareMarkers/colorful-22.png",
+            "BattleRareMarkers/colorful-26.png",
+            "BattleRareMarkers/colorful-30.png",
+            "BattleRareMarkers/colorful-34.png"
+        ],
+        "roi": [640, 75, 0, 400],
+        "threshold": 0.8,
+        "order_by": "Score",
+        "method": 5,
+        "green_mask": true
+    },
+    "BattleBlackWhiteColorfulMarker": {
+        "recognition": "TemplateMatch",
+        "template": [
+            "BattleRareMarkers/blackwhite-colorful-17.png",
+            "BattleRareMarkers/blackwhite-colorful-19.png",
+            "BattleRareMarkers/blackwhite-colorful-22.png",
+            "BattleRareMarkers/blackwhite-colorful-26.png",
+            "BattleRareMarkers/blackwhite-colorful-30.png",
+            "BattleRareMarkers/blackwhite-colorful-34.png"
+        ],
+        "roi": [640, 75, 0, 400],
+        "threshold": 0.74,
+        "order_by": "Score",
+        "method": 5,
+        "green_mask": true
+    }
+}

@@ -29,8 +29,8 @@
                     "label": "$option.WeGamePath.inputs.WeGameExecutable.label",
                     "description": "$option.WeGamePath.inputs.WeGameExecutable.description",
                     "pipeline_type": "string",
-                    "default": "C:\\Program Files\\WeGame\\wegame.exe",
-                    "verify": "^.+[\\\\/][Ww][Ee][Gg][Aa][Mm][Ee]\\.exe$",
+                    "default": "",
+                    "verify": "^(?:.+[\\\\/][Ww][Ee][Gg][Aa][Mm][Ee]\\.exe)?$",
                     "pattern_msg": "$option.WeGamePath.inputs.WeGameExecutable.pattern_msg"
                 }
             ],
@@ -38,7 +38,9 @@
                 "LaunchGameStart": {
                     "action": {
                         "param": {
-                            "exec": "{WeGameExecutable}"
+                            "custom_action_param": {
+                                "exec": "{WeGameExecutable}"
+                            }
                         }
                     }
                 }

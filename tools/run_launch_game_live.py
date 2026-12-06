@@ -141,7 +141,7 @@ def main() -> int:
             "LaunchGameStart": {
                 "action": {
                     "param": {
-                        "exec": str(args.wegame),
+                        "custom_action_param": {"exec": str(args.wegame)},
                     }
                 }
             },

@@ -2,6 +2,33 @@
 #include <iostream>
 #include <map>
 
+namespace
+{
+void clear_launcher_overlay(HWND game, const std::wstring &launcher_process)
+{
+    RECT game_rect{};
+    if (launcher_process.empty() || !GetWindowRect(game, &game_rect))
+        return;
+
+    bool minimized = false;
+    for (const auto &window : roco::windows())
+    {
+        if (window.hwnd == game || IsIconic(window.hwnd) ||
+            _wcsicmp(roco::wide(window.process).c_str(), launcher_process.c_str()) != 0)
+            continue;
+        RECT launcher_rect{}, overlap{};
+        if (GetWindowRect(window.hwnd, &launcher_rect) && IntersectRect(&overlap, &game_rect, &launcher_rect) &&
+            ShowWindowAsync(window.hwnd, SW_MINIMIZE))
+            minimized = true;
+    }
+    if (minimized)
+    {
+        roco::log("LaunchGameRunner", "minimized WeGame window overlapping the game");
+        roco::focus(game, 400);
+    }
+}
+} // namespace
+
 int main(int argc, char **argv)
 {
     using namespace roco;
@@ -21,6 +48,9 @@ int main(int argc, char **argv)
         auto entry = args.contains("--entry") ? args.at("--entry") : "LaunchGameEnterWorldStart";
         int mouse = args.contains("--mouse-method") ? std::stoi(args.at("--mouse-method")) : 512;
         int keyboard = args.contains("--keyboard-method") ? std::stoi(args.at("--keyboard-method")) : 512;
+        const auto launcher_process = args.contains("--launcher-process")
+                                          ? std::filesystem::path(wide(args.at("--launcher-process"))).filename().wstring()
+                                          : std::wstring{};
         using SetDpi = BOOL(WINAPI *)(HANDLE);
         auto set_dpi =
             reinterpret_cast<SetDpi>(GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetProcessDpiAwarenessContext"));
@@ -74,6 +104,7 @@ int main(int argc, char **argv)
             if (MaaResourceWait(resource, id) != MaaStatus_Succeeded)
                 return 3;
         }
+        clear_launcher_overlay(hwnd, launcher_process);
         if (!focus(hwnd))
             return 7;
         cleanup.c = MaaWin32ControllerCreate(hwnd, 1 << 5, mouse, keyboard);
@@ -92,6 +123,7 @@ int main(int argc, char **argv)
             return 6;
         log("LaunchGameRunner", "starting entry=" + entry);
         auto input = GetStdHandle(STD_INPUT_HANDLE);
+        auto next_overlay_check = Clock::now();
         while (true)
         {
             DWORD available = 0;
@@ -106,6 +138,11 @@ int main(int argc, char **argv)
                 return 0;
             if (status == MaaStatus_Failed || status == MaaStatus_Invalid)
                 return 6;
+            if (!launcher_process.empty() && Clock::now() >= next_overlay_check)
+            {
+                clear_launcher_overlay(hwnd, launcher_process);
+                next_overlay_check = Clock::now() + std::chrono::milliseconds(250);
+            }
             sleep(100);
         }
     }
