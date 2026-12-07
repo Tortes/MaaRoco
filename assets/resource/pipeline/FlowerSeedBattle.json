@@ -7,8 +7,11 @@
         "timeout": 10000,
         "next": [
             "FlowerSeedBattleShinyMarker",
-            "FlowerSeedBattleResultVisible",
+            "FlowerSeedBattleResumeFromResult",
             "FlowerSeedBattleStepEndPrompt",
+            "FlowerSeedBattleOpenPetPicker",
+            "FlowerSeedBattlePetPicker",
+            "FlowerSeedBattleResumeMapTeleport",
             "FlowerSeedBattleResetList",
             "FlowerSeedBattleSelectRareSeeds",
             "FlowerSeedBattleOpenChallengeList",
@@ -16,11 +19,25 @@
         ]
     },
     "FlowerSeedBattleWorldHud": {
-        "recognition": "TemplateMatch",
-        "template": "FlowerSeedBattle/world_handbook_shortcut.png",
-        "roi": [-238, 55, 64, 37],
-        "threshold": 0.9,
-        "green_mask": true
+        "recognition": "And",
+        "all_of": [
+            {
+                "recognition": "TemplateMatch",
+                "template": "game_world_chat.png",
+                "roi": [12, -85, 180, 85],
+                "threshold": 0.78,
+                "method": 5,
+                "green_mask": true
+            },
+            {
+                "recognition": "TemplateMatch",
+                "template": "HomeFarm/world_hud.png",
+                "roi": [80, -77, 175, 68],
+                "threshold": 0.91,
+                "method": 3,
+                "green_mask": true
+            }
+        ]
     },
     "FlowerSeedBattleOpenHandbook": {
         "recognition": "And",
@@ -35,13 +52,13 @@
         "all_of": [
             {
                 "recognition": "TemplateMatch",
-                "template": "FlowerSeedBattle/handbook_title.png",
+                "template": ["FlowerSeedBattle/handbook_title.png", "FlowerSeedBattle/handbook_title_wide.png"],
                 "roi": [105, 0, 115, 43],
                 "threshold": 0.88
             },
             {
                 "recognition": "TemplateMatch",
-                "template": "FlowerSeedBattle/challenge_icon.png",
+                "template": ["FlowerSeedBattle/challenge_icon.png", "FlowerSeedBattle/challenge_icon_wide.png"],
                 "roi": [68, 150, 76, 78],
                 "threshold": 0.86
             }
@@ -63,7 +80,7 @@
             },
             {
                 "recognition": "TemplateMatch",
-                "template": "FlowerSeedBattle/rare_seed_label.png",
+                "template": ["FlowerSeedBattle/rare_seed_label.png", "FlowerSeedBattle/rare_seed_label_wide.png"],
                 "roi": [265, 15, 116, 48],
                 "threshold": 0.82
             }
@@ -76,7 +93,7 @@
     },
     "FlowerSeedBattleRareSeedList": {
         "recognition": "TemplateMatch",
-        "template": "FlowerSeedBattle/rare_seed_tab.png",
+        "template": ["FlowerSeedBattle/rare_seed_tab.png", "FlowerSeedBattle/rare_seed_tab_wide.png"],
         "roi": [253, 4, 143, 65],
         "threshold": 0.91
     },
@@ -110,6 +127,54 @@
         "roi": "FlowerSeedBattleFindSelectedSeed",
         "roi_offset": [470, -23, 2000, 46],
         "threshold": 0.84,
+        "action": "Click",
+        "post_delay": 1200,
+        "timeout": 45000,
+        "next": ["FlowerSeedBattleMapTeleport", "FlowerSeedBattleArrived"]
+    },
+    "FlowerSeedBattleResumeMapTeleport": {
+        "recognition": "And",
+        "all_of": [
+            "FlowerSeedBattleMapTeleport",
+            {
+                "recognition": "OCR",
+                "roi": [-444, 15, 166, 46],
+                "expected": "^命定花种$"
+            }
+        ],
+        "pre_delay": 0,
+        "post_delay": 0,
+        "next": ["FlowerSeedBattleMapTeleport"]
+    },
+    "FlowerSeedBattleMapTeleport": {
+        "recognition": "And",
+        "all_of": [
+            {
+                "recognition": "ColorMatch",
+                "roi": [-435, -64, 140, 45],
+                "lower": [225, 152, 44],
+                "upper": [255, 220, 142],
+                "count": 1550,
+                "connected": true
+            },
+            {
+                "recognition": "Or",
+                "any_of": [
+                    {
+                        "recognition": "TemplateMatch",
+                        "template": "FlowerSeedBattle/teleport_label.png",
+                        "roi": [-380, -76, 235, 62],
+                        "threshold": 0.84
+                    },
+                    {
+                        "recognition": "OCR",
+                        "roi": [-380, -76, 235, 62],
+                        "expected": "^传送$"
+                    }
+                ]
+            }
+        ],
+        "box_index": 1,
         "action": "Click",
         "post_delay": 1200,
         "timeout": 45000,
@@ -221,12 +286,12 @@
         "next": [
             "FlowerSeedBattleShinyMarker",
             "FlowerSeedBattleStepEndPrompt",
-            "FlowerSeedBattleStep3StartButton"
+            "FlowerSeedBattleOpenPetPicker"
         ]
     },
     "FlowerSeedBattleStepEndPrompt": {
         "recognition": "TemplateMatch",
-        "template": "flower_seed_step_end_prompt.png",
+        "template": ["flower_seed_step_end_prompt.png", "FlowerSeedBattle/stamina_prompt_wide.png"],
         "roi": [
             680,
             330,
@@ -253,6 +318,240 @@
     "FlowerSeedBattleStopAfterCancel": {
         "recognition": "DirectHit",
         "action": "StopTask"
+    },
+    "FlowerSeedBattlePrepareTitle": {
+        "recognition": "TemplateMatch",
+        "template": ["FlowerSeedBattle/battle_prepare_title.png", "FlowerSeedBattle/battle_prepare_title_compact.png"],
+        "roi": [500, 225, 420, 80],
+        "method": 5,
+        "threshold": 0.89
+    },
+    "FlowerSeedBattleOpenPetPicker": {
+        "recognition": "And",
+        "all_of": ["FlowerSeedBattlePrepareTitle"],
+        "action": {"type": "Click", "param": {"target_offset": [-194, 94, -98, -14]}},
+        "post_delay": 250,
+        "timeout": 4500,
+        "next": ["FlowerSeedBattleShinyMarker", "FlowerSeedBattleStepEndPrompt", "FlowerSeedBattlePetPicker"]
+    },
+    "FlowerSeedBattlePetPicker": {
+        "recognition": "TemplateMatch",
+        "template": ["FlowerSeedBattle/pet_picker_title.png", "FlowerSeedBattle/pet_picker_title_compact.png"],
+        "roi": [490, 225, 420, 80],
+        "method": 5,
+        "threshold": 0.89,
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 4500,
+        "next": [
+            "FlowerSeedBattleShinyMarker",
+            "FlowerSeedBattleStepEndPrompt",
+            "FlowerSeedBattlePetSelected",
+            "FlowerSeedBattleSelectPet",
+            "FlowerSeedBattleTeam1Next",
+            "FlowerSeedBattleTeam2Previous",
+            "FlowerSeedBattleTeam2Next",
+            "FlowerSeedBattleTeam3Previous"
+        ]
+    },
+    "FlowerSeedBattleTeam1Active": {
+        "recognition": "ColorMatch",
+        "roi": "FlowerSeedBattlePetPicker",
+        "roi_offset": [53, 200, -150, -13],
+        "lower": [245, 170, 73],
+        "upper": [255, 219, 119],
+        "count": 20,
+        "connected": true
+    },
+    "FlowerSeedBattleTeam2Active": {
+        "recognition": "ColorMatch",
+        "roi": "FlowerSeedBattlePetPicker",
+        "roi_offset": [77, 200, -150, -13],
+        "lower": [245, 170, 73],
+        "upper": [255, 219, 119],
+        "count": 20,
+        "connected": true
+    },
+    "FlowerSeedBattleTeam3Active": {
+        "recognition": "ColorMatch",
+        "roi": "FlowerSeedBattlePetPicker",
+        "roi_offset": [101, 200, -150, -13],
+        "lower": [245, 170, 73],
+        "upper": [255, 219, 119],
+        "count": 20,
+        "connected": true
+    },
+    "FlowerSeedBattleTeam2Visible": {
+        "recognition": "And",
+        "all_of": ["FlowerSeedBattleTeam2Active"],
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 4500,
+        "next": [
+            "FlowerSeedBattleShinyMarker",
+            "FlowerSeedBattleStepEndPrompt",
+            "FlowerSeedBattlePetSelected",
+            "FlowerSeedBattleSelectPet",
+            "FlowerSeedBattleTeam2Previous",
+            "FlowerSeedBattleTeam2Next"
+        ]
+    },
+    "FlowerSeedBattleTeamPreviousArrow": {
+        "recognition": "TemplateMatch",
+        "template": "FlowerSeedBattle/pet_team_previous.png",
+        "roi": "FlowerSeedBattlePetPicker",
+        "method": 5,
+        "threshold": 0.88,
+        "roi_offset": [-270, 112, -87, 52]
+    },
+    "FlowerSeedBattleTeamNextArrow": {
+        "recognition": "TemplateMatch",
+        "template": "FlowerSeedBattle/pet_team_next.png",
+        "roi": "FlowerSeedBattlePetPicker",
+        "method": 5,
+        "threshold": 0.88,
+        "roi_offset": [345, 112, -87, 52]
+    },
+    "FlowerSeedBattleTeam1Next": {
+        "recognition": "And",
+        "all_of": ["FlowerSeedBattleTeam1Active", "FlowerSeedBattleTeamNextArrow"],
+        "box_index": 1,
+        "enabled": false,
+        "action": "Click",
+        "post_delay": 250,
+        "timeout": 4500,
+        "next": ["FlowerSeedBattleShinyMarker", "FlowerSeedBattleStepEndPrompt", "FlowerSeedBattleTeam2Visible"]
+    },
+    "FlowerSeedBattleTeam2Previous": {
+        "recognition": "And",
+        "all_of": ["FlowerSeedBattleTeam2Active", "FlowerSeedBattleTeamPreviousArrow"],
+        "box_index": 1,
+        "enabled": true,
+        "action": "Click",
+        "post_delay": 250,
+        "timeout": 4500,
+        "next": [
+            "FlowerSeedBattleShinyMarker",
+            "FlowerSeedBattleStepEndPrompt",
+            "FlowerSeedBattlePetSelected",
+            "FlowerSeedBattleSelectPet"
+        ]
+    },
+    "FlowerSeedBattleTeam2Next": {
+        "recognition": "And",
+        "all_of": ["FlowerSeedBattleTeam2Active", "FlowerSeedBattleTeamNextArrow"],
+        "box_index": 1,
+        "enabled": false,
+        "action": "Click",
+        "post_delay": 250,
+        "timeout": 4500,
+        "next": [
+            "FlowerSeedBattleShinyMarker",
+            "FlowerSeedBattleStepEndPrompt",
+            "FlowerSeedBattlePetSelected",
+            "FlowerSeedBattleSelectPet"
+        ]
+    },
+    "FlowerSeedBattleTeam3Previous": {
+        "recognition": "And",
+        "all_of": ["FlowerSeedBattleTeam3Active", "FlowerSeedBattleTeamPreviousArrow"],
+        "box_index": 1,
+        "enabled": true,
+        "action": "Click",
+        "post_delay": 250,
+        "timeout": 4500,
+        "next": ["FlowerSeedBattleShinyMarker", "FlowerSeedBattleStepEndPrompt", "FlowerSeedBattleTeam2Visible"]
+    },
+    "FlowerSeedBattleTargetTeam": {
+        "recognition": "And",
+        "all_of": ["FlowerSeedBattleTeam1Active"]
+    },
+    "FlowerSeedBattleSelectPet": {
+        "recognition": "And",
+        "all_of": ["FlowerSeedBattlePetPicker", "FlowerSeedBattleTargetTeam"],
+        "action": {
+            "type": "Click",
+            "param": {
+                "target_offset": [-176, 131, -153, -15],
+                "target": "FlowerSeedBattlePetPicker"
+            }
+        },
+        "post_delay": 0,
+        "timeout": 4000,
+        "next": ["FlowerSeedBattleShinyMarker", "FlowerSeedBattleStepEndPrompt", "FlowerSeedBattleMoveOffPet"]
+    },
+    "FlowerSeedBattleMoveOffPet": {
+        "recognition": "DirectHit",
+        "action": {"type": "TouchMove", "param": {"target": [1050, 530]}},
+        "pre_delay": 0,
+        "post_delay": 200,
+        "timeout": 4000,
+        "next": [
+            "FlowerSeedBattleShinyMarker",
+            "FlowerSeedBattleStepEndPrompt",
+            "FlowerSeedBattleConfirmPet",
+            "FlowerSeedBattleDismissPetDetails"
+        ]
+    },
+    "FlowerSeedBattleDismissPetDetails": {
+        "recognition": "TemplateMatch",
+        "template": "FlowerSeedBattle/pet_detail_trait.png",
+        "roi": [438, 200, 146, 86],
+        "method": 5,
+        "threshold": 0.9,
+        "action": {"type": "Click", "param": {"target": [1050, 530]}},
+        "post_delay": 250,
+        "timeout": 4000,
+        "next": ["FlowerSeedBattleShinyMarker", "FlowerSeedBattleStepEndPrompt", "FlowerSeedBattleConfirmPet"]
+    },
+    "FlowerSeedBattleSelectedPetHighlight": {
+        "recognition": "ColorMatch",
+        "roi": "FlowerSeedBattlePetPicker",
+        "roi_offset": [-163, 102, -129, 9],
+        "lower": [250, 192, 79],
+        "upper": [255, 207, 96],
+        "count": 110,
+        "connected": true
+    },
+    "FlowerSeedBattlePetConfirmButton": {
+        "recognition": "TemplateMatch",
+        "template": "FlowerSeedBattle/pet_confirm.png",
+        "roi": "FlowerSeedBattlePetPicker",
+        "method": 5,
+        "threshold": 0.89,
+        "roi_offset": [115, 309, -47, 76]
+    },
+    "FlowerSeedBattlePetSelected": {
+        "recognition": "And",
+        "all_of": ["FlowerSeedBattlePetPicker", "FlowerSeedBattleTargetTeam", "FlowerSeedBattleSelectedPetHighlight"],
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 4000,
+        "next": ["FlowerSeedBattleShinyMarker", "FlowerSeedBattleStepEndPrompt", "FlowerSeedBattleConfirmPet"]
+    },
+    "FlowerSeedBattleConfirmPet": {
+        "recognition": "And",
+        "all_of": ["FlowerSeedBattlePetSelected", "FlowerSeedBattlePetConfirmButton"],
+        "box_index": 1,
+        "action": "Click",
+        "post_delay": 250,
+        "timeout": 4500,
+        "next": ["FlowerSeedBattleShinyMarker", "FlowerSeedBattleStepEndPrompt", "FlowerSeedBattleStep3StartButton"]
+    },
+    "FlowerSeedBattleResumeFromResult": {
+        "recognition": "Or",
+        "any_of": ["FlowerSeedBattleExitResult"],
+        "action": "Click",
+        "post_delay": 500,
+        "timeout": 8000,
+        "next": [
+            "FlowerSeedBattleShinyMarker",
+            "FlowerSeedBattleStepEndPrompt",
+            "FlowerSeedBattleResetList",
+            "FlowerSeedBattleSelectRareSeeds",
+            "FlowerSeedBattleOpenChallengeList",
+            "FlowerSeedBattleOpenHandbook"
+        ]
     },
     "FlowerSeedBattleStep3StartButton": {
         "recognition": "TemplateMatch",
@@ -457,10 +756,44 @@
         "post_delay": 0,
         "next": [
             "FlowerSeedBattleShinyMarker",
+            "FlowerSeedBattleStepEndPrompt",
+            "FlowerSeedBattleCompleted"
+        ]
+    },
+    "FlowerSeedBattleCompleted": {
+        "recognition": "Or",
+        "any_of": ["FlowerSeedBattleResultVisible", "FlowerSeedBattleStep1ChallengePrompt"],
+        "pre_delay": 0,
+        "post_delay": 0,
+        "next": [
+            "FlowerSeedBattleShinyMarker",
             "FlowerSeedBattleResultVisible",
+            "FlowerSeedBattleLimitReached",
             "FlowerSeedBattleStepEndPrompt",
             "FlowerSeedBattleStep1ChallengePrompt"
         ]
+    },
+    "FlowerSeedBattleLimitReached": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "flower_battle_limit",
+                "custom_recognition_param": {"limit": 0}
+            }
+        },
+        "pre_delay": 0,
+        "post_delay": 0,
+        "next": [
+            "FlowerSeedBattleShinyMarker",
+            "FlowerSeedBattleExitResult",
+            "FlowerSeedBattleStepEndPrompt",
+            "FlowerSeedBattleStopAtChallengePrompt"
+        ]
+    },
+    "FlowerSeedBattleStopAtChallengePrompt": {
+        "recognition": "Or",
+        "any_of": ["FlowerSeedBattleStep1ChallengePrompt"],
+        "action": "StopTask"
     },
     "FlowerSeedBattleResultVisible": {
         "recognition": "TemplateMatch",
@@ -477,6 +810,7 @@
         "timeout": -1,
         "next": [
             "FlowerSeedBattleShinyMarker",
+            "FlowerSeedBattleLimitReached",
             "FlowerSeedBattleBlueStaminaEnough",
             "FlowerSeedBattlePurpleStaminaEnough",
             "FlowerSeedBattleExitResult"
@@ -532,6 +866,7 @@
         "next": [
             "FlowerSeedBattleShinyMarker",
             "FlowerSeedBattleStepEndPrompt",
+            "FlowerSeedBattleOpenPetPicker",
             "FlowerSeedBattleBattleReady"
         ]
     },

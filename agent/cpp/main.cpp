@@ -1,6 +1,7 @@
 #include "actions.h"
 #include <MaaAgentServer/MaaAgentServerAPI.h>
 #include <iostream>
+#include <limits>
 #include <memory>
 
 namespace
@@ -79,6 +80,22 @@ MaaBool MAA_CALL recognition(MaaContext *, MaaTaskId, const char *, const char *
         return false;
     }
 }
+MaaBool MAA_CALL flower_battle_limit(MaaContext *ctx, MaaTaskId, const char *, const char *, const char *raw,
+                                    const MaaImageBuffer *, const MaaRect *, void *, MaaRect *box, MaaStringBuffer *)
+{
+    const auto limit = roco::integer(roco::params(raw), "limit", 0, 0, std::numeric_limits<int>::max());
+    if (limit == 0)
+        return false;
+
+    MaaSize completed = 0;
+    if (!MaaContextGetHitCount(ctx, "FlowerSeedBattleCompleted", &completed) ||
+        completed >= static_cast<MaaSize>(limit))
+    {
+        *box = MaaRect{0, 0, 1, 1};
+        return true;
+    }
+    return false;
+}
 void MAA_CALL task_event(void *, const char *message, const char *raw, void *)
 {
     try
@@ -121,6 +138,8 @@ int main(int argc, char **argv)
         return 3;
 #endif
     if (!MaaAgentServerRegisterCustomRecognition("yueya_xuexiong_blue", recognition, nullptr))
+        return 3;
+    if (!MaaAgentServerRegisterCustomRecognition("flower_battle_limit", flower_battle_limit, nullptr))
         return 3;
     MaaAgentServerAddTaskerSink(task_event, nullptr);
     if (!MaaAgentServerStartUp(argv[1]))

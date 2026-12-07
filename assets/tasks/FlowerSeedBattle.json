@@ -8,6 +8,9 @@
             "description": "$task.FlowerSeedBattle.description",
             "option": [
                 "FlowerSeedBattleSeedNumber",
+                "FlowerSeedBattleTeamNumber",
+                "FlowerSeedBattlePetNumber",
+                "FlowerSeedBattleBattleCount",
                 "FlowerSeedBattleRound1Skill",
                 "FlowerSeedBattleRound2Skill",
                 "FlowerSeedBattleRound3Skill",
@@ -33,6 +36,102 @@
                 {"name": "3", "pipeline_override": {"FlowerSeedBattleSmilingStar": {"index": 2}}},
                 {"name": "4", "pipeline_override": {"FlowerSeedBattleSmilingStar": {"index": 3}}}
             ]
+        },
+        "FlowerSeedBattleTeamNumber": {
+            "type": "select",
+            "label": "$option.FlowerSeedBattleTeamNumber.label",
+            "description": "$option.FlowerSeedBattleTeamNumber.description",
+            "default_case": "1",
+            "cases": [
+                {"name": "1", "pipeline_override": {}},
+                {
+                    "name": "2",
+                    "pipeline_override": {
+                        "FlowerSeedBattleTargetTeam": {"all_of": ["FlowerSeedBattleTeam2Active"]},
+                        "FlowerSeedBattleTeam1Next": {"enabled": true},
+                        "FlowerSeedBattleTeam2Previous": {"enabled": false}
+                    }
+                },
+                {
+                    "name": "3",
+                    "pipeline_override": {
+                        "FlowerSeedBattleTargetTeam": {"all_of": ["FlowerSeedBattleTeam3Active"]},
+                        "FlowerSeedBattleTeam1Next": {"enabled": true},
+                        "FlowerSeedBattleTeam2Previous": {"enabled": false},
+                        "FlowerSeedBattleTeam2Next": {"enabled": true},
+                        "FlowerSeedBattleTeam3Previous": {"enabled": false}
+                    }
+                }
+            ]
+        },
+        "FlowerSeedBattlePetNumber": {
+            "type": "select",
+            "label": "$option.FlowerSeedBattlePetNumber.label",
+            "description": "$option.FlowerSeedBattlePetNumber.description",
+            "default_case": "1",
+            "cases": [
+                {
+                    "name": "1",
+                    "pipeline_override": {
+                        "FlowerSeedBattleSelectPet": {"action": {"param": {"target_offset": [-176, 131, -153, -15]}}}
+                    }
+                },
+                {
+                    "name": "2",
+                    "pipeline_override": {
+                        "FlowerSeedBattleSelectPet": {"action": {"param": {"target_offset": [-74, 131, -153, -15]}}},
+                        "FlowerSeedBattleSelectedPetHighlight": {"roi_offset": [-61, 102, -129, 9]}
+                    }
+                },
+                {
+                    "name": "3",
+                    "pipeline_override": {
+                        "FlowerSeedBattleSelectPet": {"action": {"param": {"target_offset": [27, 131, -153, -15]}}},
+                        "FlowerSeedBattleSelectedPetHighlight": {"roi_offset": [40, 102, -129, 9]}
+                    }
+                },
+                {
+                    "name": "4",
+                    "pipeline_override": {
+                        "FlowerSeedBattleSelectPet": {"action": {"param": {"target_offset": [128, 131, -153, -15]}}},
+                        "FlowerSeedBattleSelectedPetHighlight": {"roi_offset": [141, 102, -129, 9]}
+                    }
+                },
+                {
+                    "name": "5",
+                    "pipeline_override": {
+                        "FlowerSeedBattleSelectPet": {"action": {"param": {"target_offset": [230, 131, -153, -15]}}},
+                        "FlowerSeedBattleSelectedPetHighlight": {"roi_offset": [243, 102, -129, 9]}
+                    }
+                },
+                {
+                    "name": "6",
+                    "pipeline_override": {
+                        "FlowerSeedBattleSelectPet": {"action": {"param": {"target_offset": [332, 131, -153, -15]}}},
+                        "FlowerSeedBattleSelectedPetHighlight": {"roi_offset": [345, 102, -129, 9]}
+                    }
+                }
+            ]
+        },
+        "FlowerSeedBattleBattleCount": {
+            "type": "input",
+            "label": "$option.FlowerSeedBattleBattleCount.label",
+            "description": "$option.FlowerSeedBattleBattleCount.description",
+            "inputs": [
+                {
+                    "name": "BattleCount",
+                    "label": "$option.FlowerSeedBattleBattleCount.label",
+                    "pipeline_type": "int",
+                    "default": "",
+                    "verify": "^[1-9][0-9]{0,8}$",
+                    "pattern_msg": "$option.FlowerSeedBattleBattleCount.pattern_msg"
+                }
+            ],
+            "pipeline_override": {
+                "FlowerSeedBattleLimitReached": {
+                    "recognition": {"param": {"custom_recognition_param": {"limit": "{BattleCount}"}}}
+                }
+            }
         },
         "FlowerSeedBattleRound1Skill": {
             "type": "select",

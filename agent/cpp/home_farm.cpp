@@ -48,8 +48,7 @@ public:
             while (duration > 0)
             {
                 collect_nearby();
-                if (!find(gameplay))
-                    throw std::runtime_error("Lost indoor gameplay HUD during collection");
+                wait_for_indoor_hud("Indoor gameplay HUD did not return during collection");
                 const int step = std::min(210, duration);
                 walk(key, step);
                 duration -= step;
@@ -88,8 +87,9 @@ public:
             collect_nearby();
             if (find(door_prompt))
                 return;
-            if (!find(gameplay))
-                throw std::runtime_error("Lost indoor gameplay HUD on the way to the garden");
+            wait_for_indoor_hud("Indoor gameplay HUD did not return on the way to the garden");
+            if (find(door_prompt))
+                return;
             if (auto portal = find("HomeFarmDoorGlow");
                 portal && portal->y < height() * 43 / 100 && portal->height >= 48 &&
                 portal->height * 9 >= portal->width * 4)
@@ -235,6 +235,26 @@ private:
         wait(MaaControllerPostScreencap(controller_));
         if (!MaaControllerCachedImage(controller_, image_.get()) || width() <= 0 || height() <= 0)
             throw std::runtime_error("Could not capture a home farm frame");
+    }
+
+    void wait_for_indoor_hud(const char *timeout_error)
+    {
+        if (find(gameplay))
+            return;
+
+        log("HomeFarm", "Indoor gameplay HUD missing; waiting up to 5 seconds");
+        const auto deadline = Clock::now() + std::chrono::seconds(5);
+        while (Clock::now() < deadline)
+        {
+            delay(250);
+            capture();
+            if (find(gameplay))
+            {
+                log("HomeFarm", "Indoor gameplay HUD recovered");
+                return;
+            }
+        }
+        throw std::runtime_error(timeout_error);
     }
 
     std::optional<Box> find(const char *node, std::optional<int> nearest_x = {})
