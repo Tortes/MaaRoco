@@ -7,7 +7,12 @@ import plistlib
 import shutil
 
 ROOT = Path(__file__).resolve().parent.parent
-KEYS = {18: 58, 32: 49, 49: 18, 50: 19, 51: 20, 52: 21, 69: 14, 70: 3, 87: 13, 88: 7}
+KEYS = {
+    18: 58, 27: 53, 32: 49,  # Alt, Escape, Space
+    49: 18, 50: 19, 51: 20, 52: 21,
+    69: 14, 70: 3, 77: 46, 87: 13, 88: 7,
+    112: 122, 114: 99,  # F1, F3
+}
 KEY_ACTIONS = {"ClickKey", "LongPressKey", "KeyDown", "KeyUp"}
 
 
@@ -66,14 +71,10 @@ def prepare(output, sdk, gui, arch, version):
     ocr = runtime / "resource/model/ocr"
     if not ocr.exists():
         shutil.copytree(ROOT / "assets/MaaCommonAssets/OCR/ppocr_v5/zh_cn", ocr)
-    model = runtime / "resource/model/detect/yueya_xuexiong.onnx"
-    model.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(ROOT / "training/yueya_xuexiong/models/yueya_xuexiong.onnx", model)
     shutil.copytree(ROOT / "assets/tasks", runtime / "tasks")
     shutil.copytree(ROOT / "assets/locales", runtime / "locales")
     # The Windows launcher cannot operate a macOS game; do not expose a broken task.
-    for path in (runtime / "tasks/LaunchGame.json", runtime / "resource/pipeline/LaunchGame.json",
-                 runtime / "resource/pipeline/my_task.json"):
+    for path in (runtime / "tasks/LaunchGame.json", runtime / "resource/pipeline/LaunchGame.json"):
         path.unlink(missing_ok=True)
     for directory in (runtime / "tasks", runtime / "resource/pipeline"):
         for path in directory.glob("*.json"):

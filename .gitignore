@@ -455,6 +455,7 @@ debug
 yolo11n.pt
 
 # Local ML training artifacts
+/training/yueya_xuexiong/
 datasets/
 runs/
 .venv/

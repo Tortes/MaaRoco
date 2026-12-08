@@ -68,7 +68,7 @@ class MxuInstallTest(unittest.TestCase):
             "agent": {"child_exec": "./runtimes/win-x64/native/MaaRocoAgent.exe", "child_args": []},
         })
         self.write(self.root / "assets/resource/pipeline/Throw.json", {"ThrowStart": {"action": "DoNothing"}})
-        self.write(self.root / "training/yueya_xuexiong/models/yueya_xuexiong.onnx", b"test model")
+        self.write(self.root / "assets/resource/model/detect/yueya_xuexiong.onnx", b"test model")
 
     def runtime(self):
         self.write(self.root / "deps/bin/MaaFramework.dll", b"framework bytes")
@@ -349,6 +349,7 @@ class MxuInstallTest(unittest.TestCase):
         self.assertEqual(config["instances"][1]["name"], "实际安装队列")
         self.assertEqual((self.output / "config/instances/default.json").read_bytes(), original)
         self.assertTrue((self.output / "maafw/MaaFramework.dll").is_file())
+        self.assertEqual((self.output / "resource/model/detect/yueya_xuexiong.onnx").read_bytes(), b"test model")
         self.assertFalse((self.output / "runtimes").exists())
         self.assertFalse((self.output / "MFAAvalonia.dll").exists())
         self.assertFalse((self.output / "libs").exists())

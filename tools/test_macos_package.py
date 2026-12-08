@@ -10,7 +10,7 @@ class MacOSKeyMappingTest(unittest.TestCase):
             "Alt": {"action": "KeyDown", "key": 18},
             "Battle": {"action": {"type": "Custom", "param": {
                 "custom_action": "battle_focused_key", "custom_action_param": {"key": 49}}}},
-            "Chord": {"action": {"type": "ClickKey", "param": {"key": [69, 32]}}},
+            "Chord": {"action": {"type": "ClickKey", "param": {"key": [69, 32, 27, 77, 112, 114]}}},
         }}]}}}
         source = copy.deepcopy(data)
         convert_actions(data)
@@ -18,7 +18,7 @@ class MacOSKeyMappingTest(unittest.TestCase):
         self.assertEqual(nodes["Skill"]["action"]["param"]["key"], 18)
         self.assertEqual(nodes["Alt"]["key"], 58)
         self.assertEqual(nodes["Battle"]["action"]["param"]["custom_action_param"]["key"], 49)
-        self.assertEqual(nodes["Chord"]["action"]["param"]["key"], [14, 49])
+        self.assertEqual(nodes["Chord"]["action"]["param"]["key"], [14, 49, 53, 46, 122, 99])
         self.assertEqual(source["option"]["skill"]["cases"][0]["pipeline_override"]["Skill"]["action"]["param"]["key"], 49)
 
     def test_unmapped_key_fails_packaging(self):
