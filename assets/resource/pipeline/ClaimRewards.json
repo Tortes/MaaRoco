@@ -1,0 +1,156 @@
+{
+    "ClaimRewardsStart": {
+        "recognition": "DirectHit",
+        "pre_delay": 0,
+        "post_delay": 0,
+        "next": ["ClaimRewardsWishingStar", "ClaimRewardsOpenMenu"]
+    },
+    "ClaimRewardsOpenMenu": {
+        "recognition": "DirectHit",
+        "action": {"type": "ClickKey", "param": {"key": 27}},
+        "post_delay": 350,
+        "timeout": 8000,
+        "next": ["ClaimRewardsWishingStar"]
+    },
+    "ClaimRewardsMenuVisible": {
+        "recognition": "OCR",
+        "roi": [78, 207, 82, 36],
+        "expected": "^商城$"
+    },
+    "ClaimRewardsWishingStar": {
+        "recognition": "And",
+        "all_of": [
+            "ClaimRewardsMenuVisible",
+            {
+                "recognition": "Or",
+                "any_of": [
+                    {
+                        "recognition": "ColorMatch",
+                        "roi": [646, 317, 100, 43],
+                        "lower": [241, 149, 20],
+                        "upper": [255, 226, 99],
+                        "count": 70,
+                        "connected": true,
+                        "order_by": "Area"
+                    },
+                    {"recognition": "DirectHit", "roi": [698, 332, 20, 20]}
+                ]
+            }
+        ],
+        "box_index": 1,
+        "action": {"type": "Click", "param": {"target": true, "target_offset": [4, 4, -8, -8], "contact": 0}},
+        "repeat": 4,
+        "repeat_delay": 240,
+        "post_delay": 750,
+        "timeout": 8000,
+        "next": ["ClaimRewardsOpenSeason"]
+    },
+    "ClaimRewardsOpenSeason": {
+        "recognition": "And",
+        "all_of": ["ClaimRewardsMenuVisible"],
+        "action": {"type": "Click", "param": {"target": [292, 194]}},
+        "post_delay": 500,
+        "timeout": 10000,
+        "next": ["ClaimRewardsOpenPass"]
+    },
+    "ClaimRewardsSeasonVisible": {
+        "recognition": "OCR",
+        "roi": [76, 272, 150, 49],
+        "expected": "^通行证$"
+    },
+    "ClaimRewardsOpenPass": {
+        "recognition": "And",
+        "all_of": ["ClaimRewardsSeasonVisible"],
+        "action": {"type": "Click", "param": {"target": [144, 294]}},
+        "post_delay": 400,
+        "timeout": 10000,
+        "next": ["ClaimRewardsClaimDaily", "ClaimRewardsOpenDaily"]
+    },
+    "ClaimRewardsDailyVisible": {
+        "recognition": "OCR",
+        "roi": [103, 32, 147, 35],
+        "expected": "^日常任务$"
+    },
+    "ClaimRewardsLevelsVisible": {
+        "recognition": "OCR",
+        "roi": [103, 32, 147, 35],
+        "expected": "^等级奖励$"
+    },
+    "ClaimRewardsOpenDaily": {
+        "recognition": "And",
+        "all_of": ["ClaimRewardsLevelsVisible"],
+        "action": {"type": "Click", "param": {"target": [110, 197]}},
+        "post_delay": 300,
+        "timeout": 8000,
+        "next": ["ClaimRewardsClaimDaily"]
+    },
+    "ClaimRewardsClaimDaily": {
+        "recognition": "And",
+        "all_of": ["ClaimRewardsDailyVisible"],
+        "action": {"type": "Click", "param": {"target": [-335, -45]}},
+        "post_delay": 900,
+        "timeout": 8000,
+        "next": ["[JumpBack]ClaimRewardsDismissPopup", "ClaimRewardsOpenLevels"]
+    },
+    "ClaimRewardsDismissPopup": {
+        "recognition": "OCR",
+        "roi": [515, 140, 308, 180],
+        "expected": ["^等级提升$", "^获得奖励$", "^恭喜获得$"],
+        "action": {"type": "Click", "param": {"target": [668, 645]}},
+        "pre_delay": 0,
+        "post_delay": 450,
+        "max_hit": 6
+    },
+    "ClaimRewardsOpenLevels": {
+        "recognition": "And",
+        "all_of": ["ClaimRewardsDailyVisible"],
+        "action": {"type": "Click", "param": {"target": [110, 125]}},
+        "post_delay": 350,
+        "timeout": 8000,
+        "next": ["ClaimRewardsClaimLevels"]
+    },
+    "ClaimRewardsClaimLevels": {
+        "recognition": "And",
+        "all_of": ["ClaimRewardsLevelsVisible"],
+        "action": {"type": "Click", "param": {"target": [-335, -45]}},
+        "post_delay": 650,
+        "next": ["ClaimRewardsCloseLevelPopup"]
+    },
+    "ClaimRewardsCloseLevelPopup": {
+        "recognition": "DirectHit",
+        "action": {"type": "Click", "param": {"target": [668, 645]}},
+        "post_delay": 350,
+        "timeout": 8000,
+        "next": ["[JumpBack]ClaimRewardsDismissPopup", "ClaimRewardsExitPass"]
+    },
+    "ClaimRewardsExitPass": {
+        "recognition": "And",
+        "all_of": ["ClaimRewardsLevelsVisible"],
+        "action": {"type": "ClickKey", "param": {"key": 27}},
+        "post_delay": 350,
+        "timeout": 8000,
+        "next": ["ClaimRewardsExitSeason"]
+    },
+    "ClaimRewardsExitSeason": {
+        "recognition": "And",
+        "all_of": ["ClaimRewardsSeasonVisible"],
+        "action": {"type": "ClickKey", "param": {"key": 27}},
+        "post_delay": 350,
+        "timeout": 8000,
+        "next": ["ClaimRewardsExitMenu"]
+    },
+    "ClaimRewardsExitMenu": {
+        "recognition": "And",
+        "all_of": ["ClaimRewardsMenuVisible"],
+        "action": {"type": "ClickKey", "param": {"key": 27}},
+        "post_delay": 350,
+        "timeout": 8000,
+        "next": ["ClaimRewardsMainScreenVisible"]
+    },
+    "ClaimRewardsMainScreenVisible": {
+        "recognition": "And",
+        "all_of": ["FlowerSeedBattleWorldHud"],
+        "pre_delay": 0,
+        "post_delay": 0
+    }
+}

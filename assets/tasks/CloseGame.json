@@ -1,0 +1,17 @@
+{
+    "task": [
+        {
+            "name": "CloseGame",
+            "label": "$task.CloseGame.label",
+            "entry": "CloseGameStart",
+            "default_check": false,
+            "description": "$task.CloseGame.description",
+            "controller": [
+                "Win32-Interception"
+            ],
+            "group": [
+                "assist"
+            ]
+        }
+    ]
+}

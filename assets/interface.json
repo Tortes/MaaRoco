@@ -58,6 +58,8 @@
         "tasks/RandomThrowCombo.json",
         "tasks/TargetPetThrow.json",
         "tasks/SendEgg.json",
-        "tasks/HomeFarm.json"
+        "tasks/HomeFarm.json",
+        "tasks/ClaimRewards.json",
+        "tasks/CloseGame.json"
     ]
 }

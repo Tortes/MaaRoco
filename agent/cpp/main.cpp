@@ -31,6 +31,48 @@ bool shiny_guard(MaaContext *ctx, const char *marker)
     return true;
 }
 
+bool flower_walk_forward(MaaContext *ctx)
+{
+    constexpr int forward_key = 87;
+    constexpr auto search_time = std::chrono::minutes(1);
+    constexpr auto scan_interval = std::chrono::milliseconds(200);
+    constexpr const char *challenge = "FlowerSeedBattleStep1ChallengePrompt";
+    auto tasker = MaaContextGetTasker(ctx);
+    auto controller = MaaTaskerGetController(tasker);
+    std::unique_ptr<MaaImageBuffer, decltype(&MaaImageBufferDestroy)> image(MaaImageBufferCreate(), MaaImageBufferDestroy);
+    if (!image || MaaTaskerStopping(tasker))
+        return false;
+
+    const auto wait = [controller](MaaCtrlId id) { return MaaControllerWait(controller, id) == MaaStatus_Succeeded; };
+    MaaBool hit = false;
+    bool ok = false;
+    try
+    {
+        ok = wait(MaaControllerPostKeyDown(controller, forward_key));
+        const auto deadline = roco::Clock::now() + search_time;
+        for (auto start = roco::Clock::now(); ok && !hit && start < deadline && !MaaTaskerStopping(tasker);
+             start = roco::Clock::now())
+        {
+            if (wait(MaaControllerPostScreencap(controller)) && MaaControllerCachedImage(controller, image.get()))
+            {
+                const auto result = MaaContextRunRecognition(ctx, challenge, "{}", image.get());
+                ok = result != MaaInvalidId && MaaTaskerGetRecognitionDetail(tasker, result, nullptr, nullptr, &hit,
+                                                                            nullptr, nullptr, nullptr, nullptr);
+            }
+            if (ok && !hit)
+                std::this_thread::sleep_until(std::min(deadline, start + scan_interval));
+        }
+    }
+    catch (...)
+    {
+        wait(MaaControllerPostKeyUp(controller, forward_key));
+        throw;
+    }
+    const bool released = wait(MaaControllerPostKeyUp(controller, forward_key));
+    return ok && released && !MaaTaskerStopping(tasker) &&
+           MaaContextSetAnchor(ctx, "FlowerSeedBattleWalkResult", hit ? challenge : "FlowerSeedBattleOpenHandbook");
+}
+
 MaaBool MAA_CALL action(MaaContext *ctx, MaaTaskId task_id, const char *, const char *name, const char *raw, MaaRecoId,
                         const MaaRect *, void *)
 {
@@ -42,6 +84,8 @@ MaaBool MAA_CALL action(MaaContext *ctx, MaaTaskId task_id, const char *, const 
             return shiny_guard(ctx, "BattleHostingShinyMarker");
         if (op == "flower_shiny_guard")
             return shiny_guard(ctx, "FlowerSeedBattleShinyMarker");
+        if (op == "flower_walk_forward")
+            return flower_walk_forward(ctx);
 #ifdef _WIN32
         if (op == "launch_game_find_wegame")
             return roco::prepare_wegame(ctx, p);
@@ -130,7 +174,8 @@ int main(int argc, char **argv)
     std::string logs = "./debug";
     MaaGlobalSetOption(MaaGlobalOption_LogDir, logs.data(), logs.size());
     for (auto name : {"launch_game_wait_and_run", "battle_focused_key", "target_pet_explore", "yueya_xuexiong_explore",
-                      "yueya_xuexiong_aim_and_throw", "battle_shiny_guard", "flower_shiny_guard", "home_farm"})
+                      "yueya_xuexiong_aim_and_throw", "battle_shiny_guard", "flower_shiny_guard", "flower_walk_forward",
+                      "home_farm"})
         if (!MaaAgentServerRegisterCustomAction(name, action, nullptr))
             return 3;
 #ifdef _WIN32

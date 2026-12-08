@@ -1,0 +1,17 @@
+{
+    "task": [
+        {
+            "name": "ClaimRewards",
+            "label": "$task.ClaimRewards.label",
+            "entry": "ClaimRewardsStart",
+            "default_check": false,
+            "description": "$task.ClaimRewards.description",
+            "controller": [
+                "Win32-Interception"
+            ],
+            "group": [
+                "assist"
+            ]
+        }
+    ]
+}
