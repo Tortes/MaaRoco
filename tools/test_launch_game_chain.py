@@ -120,14 +120,20 @@ def main() -> int:
                 encoding="utf-8"
             )
         )
+        in_world_next = ["LaunchGameDismissActivityNotice", "LaunchGameDismissMonthlyCard"]
+        entry_next = in_world_next + ["LaunchGameWorldHudVisible", "LaunchGameEnterWorldButton"]
         stops_after_entry = (
             launch_pipeline["LaunchGameWorldReady"]["all_of"] == ["LaunchGameWorldHudVisible"]
             and launch_pipeline["LaunchGameWorldReady"]["next"] == []
             and launch_pipeline["LaunchGameWorldHudVisible"]["all_of"]
             == ["LaunchGameWorldChat", "LaunchGameWorldMenu"]
-            and launch_pipeline["LaunchGameWorldHudVisible"]["next"][0] == "LaunchGameWorldReady"
-            and launch_pipeline["LaunchGameEnterWorldStart"]["next"][0] == "LaunchGameWorldHudVisible"
-            and launch_pipeline["LaunchGameEnterWorldButton"]["next"][0] == "LaunchGameWorldHudVisible"
+            and launch_pipeline["LaunchGameWorldHudVisible"]["next"][:3]
+            == in_world_next + ["LaunchGameWorldReady"]
+            and launch_pipeline["LaunchGameEnterWorldStart"]["next"]
+            == ["LaunchGameDismissWeeklyNotice"] + entry_next
+            and launch_pipeline["LaunchGameEnterWorldButton"]["next"]
+            == ["LaunchGameDismissWeeklyNotice"] + entry_next
+            and launch_pipeline["LaunchGameDismissMonthlyCard"]["next"] == entry_next
             and "BattleHostingStart"
             not in json.dumps(launch_pipeline, ensure_ascii=False)
         )

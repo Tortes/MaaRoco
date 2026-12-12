@@ -66,6 +66,9 @@ def validate_package(root: Path) -> list[str]:
     if interface.get("agent") != {"child_exec": agent_path, "child_args": []}:
         errors.append("Agent entry point does not use the native executable")
     if mxu:
+        for relative in ("MaaRoco.cmd", "MaaRoco.exe.manifest"):
+            if (root / relative).exists():
+                errors.append(f"Obsolete Windows launcher packaged: {relative}")
         executable = root / "MaaRoco.exe"
         metadata_path = root / "maaroco-frontend.json"
         if not executable.is_file() or not metadata_path.is_file():

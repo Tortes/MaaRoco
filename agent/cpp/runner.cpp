@@ -88,6 +88,11 @@ int main(int argc, char **argv)
                                "image/wegame_source_menu_wechat.png",
                                "image/wegame_source_menu_wechat_compact.png",
                                "image/game_enter_world_button.png",
+                               "image/game_weekly_notice_title.png",
+                               "image/game_weekly_notice_close.png",
+                               "image/game_activity_notice_button.png",
+                               "image/game_activity_notice_close.png",
+                               "image/game_monthly_card_title.png",
                                "image/game_world_chat.png",
                                "image/game_world_menu.png"};
         for (const auto *file : files)

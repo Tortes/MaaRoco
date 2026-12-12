@@ -89,6 +89,21 @@ class MxuInstallTest(unittest.TestCase):
         self.assertEqual((self.output / "licenses/MXU-AGPL-3.0.txt").read_text(encoding="utf-8"), "MXU AGPL license")
         self.assertFalse((self.output / "config/mxu-MaaRoco.json").exists())
 
+    def test_frontend_only_retires_legacy_launchers(self):
+        self.published_frontend()
+        for name in ("MaaRoco.cmd", "MaaRoco.exe.manifest", "install_interception.cmd"):
+            self.write(self.output / name, "fixture")
+        script = self.root / "tools/install.py"
+        shutil.copy2(install.__file__, script)
+        arguments = [str(script), "v0.3.0", "win", "x86_64", "--frontend-only", "--install-dir", str(self.output)]
+        with patch.object(sys, "argv", arguments), self.assertRaises(SystemExit) as result:
+            runpy.run_path(str(script), run_name="__main__")
+        self.assertEqual(result.exception.code, 0)
+        self.assertEqual((self.output / "MaaRoco.exe").read_bytes(), b"verified MXU executable")
+        self.assertFalse((self.output / "MaaRoco.cmd").exists())
+        self.assertFalse((self.output / "MaaRoco.exe.manifest").exists())
+        self.assertTrue((self.output / "install_interception.cmd").is_file())
+
     def test_stale_patch_metadata_triggers_build_and_new_verified_output_is_used(self):
         self.published_frontend(metadata_changes={"patch_sha256": "stale"})
         with patch.object(install.subprocess, "run", side_effect=lambda *args, **kwargs: self.published_frontend(b"rebuilt MXU")) as run:
@@ -402,6 +417,13 @@ class MxuPackageValidationTest(unittest.TestCase):
 
     def test_valid_mxu_layout_passes_package_validation(self):
         self.assertEqual(validate_native_package.validate_package(self.root), [])
+
+    def test_obsolete_windows_launchers_fail_package_validation(self):
+        self.write("MaaRoco.cmd", "old launcher")
+        self.write("MaaRoco.exe.manifest", "old manifest")
+        errors = validate_native_package.validate_package(self.root)
+        self.assertIn("Obsolete Windows launcher packaged: MaaRoco.cmd", errors)
+        self.assertIn("Obsolete Windows launcher packaged: MaaRoco.exe.manifest", errors)
 
     def test_mxu_executable_hash_tamper_fails_validation(self):
         self.write("MaaRoco.exe", b"tampered")

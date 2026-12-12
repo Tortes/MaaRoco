@@ -23,7 +23,7 @@
 双击`install_interception.cmd`, 使用管理员权限安装Interception；
 
 ## 执行方式
-下载：[GitHub Release](https://github.com/Tortes/MaaRoco/releases)，解压后双击`MaaRoco.cmd/MaaRoco.exe`启动； 
+下载：[GitHub Release](https://github.com/Tortes/MaaRoco/releases)，解压后双击 `MaaRoco.exe` 启动。程序会通过 Windows UAC 请求管理员权限。
 
 完全存在封号可能，Use this script at your own risk.
 

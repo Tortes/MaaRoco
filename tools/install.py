@@ -677,52 +677,17 @@ def remove_legacy_files():
             path.rmdir()
 
 
-def install_launcher():
-    source_exe = install_path / "mxu.exe"
-    target_exe = install_path / "MaaRoco.exe"
-    if source_exe.exists():
-        source_exe.replace(target_exe)
-
-    launcher = install_path / "MaaRoco.cmd"
-    launcher.write_text(
-        "\n".join(
-            [
-                "@echo off",
-                "cd /d %~dp0",
-                "net session >nul 2>&1",
-                "if %errorlevel% neq 0 (",
-                "    powershell -NoProfile -ExecutionPolicy Bypass -Command \"Start-Process -FilePath '%~dp0MaaRoco.exe' -WorkingDirectory '%~dp0' -Verb RunAs -WindowStyle Hidden\"",
-                "    exit /b",
-                ")",
-                "start \"\" \"%~dp0MaaRoco.exe\"",
-                "",
-            ]
-        ),
-        encoding="utf-8",
-    )
-
-    manifest = install_path / "MaaRoco.exe.manifest"
-    manifest.write_text(
-        """<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>
-<assembly xmlns=\"urn:schemas-microsoft-com:asm.v1\" manifestVersion=\"1.0\">
-  <assemblyIdentity version=\"1.0.0.0\" processorArchitecture=\"*\" name=\"MaaRoco\" type=\"win32\"/>
-  <trustInfo xmlns=\"urn:schemas-microsoft-com:asm.v3\">
-    <security>
-      <requestedPrivileges>
-        <requestedExecutionLevel level=\"requireAdministrator\" uiAccess=\"false\"/>
-      </requestedPrivileges>
-    </security>
-  </trustInfo>
-</assembly>
-""",
-        encoding="utf-8",
-    )
+def remove_legacy_launchers():
+    if os_name != "win" or arch != "x86_64" or not checked_install_path("MaaRoco.exe").is_file():
+        return
+    for filename in ("MaaRoco.cmd", "MaaRoco.exe.manifest"):
+        checked_install_path(filename).unlink(missing_ok=True)
 
 
 if __name__ == "__main__":
     install_frontend()
     if "--frontend-only" in sys.argv:
-        install_launcher()
+        remove_legacy_launchers()
         print(f"Frontend installed to {install_path} successfully.")
         sys.exit(0)
     install_deps()
@@ -733,8 +698,8 @@ if __name__ == "__main__":
     else:
         install_default_config()
         install_global_config()
-    install_launcher()
     install_agent()
     remove_legacy_files()
+    remove_legacy_launchers()
 
     print(f"Install to {install_path} successfully.")

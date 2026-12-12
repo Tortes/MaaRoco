@@ -14,6 +14,8 @@ Windows 前端锁定 MXU v2.7.1（`frontend.lock.json` 中记录完整提交）�
 
 运行需要 Windows x64、WebView2 和 Interception 驱动。用户不需要 .NET 或 Python。MXU 的 WebView2 启动检查会在缺少运行库时提供安装入口。
 
+双击 `MaaRoco.exe` 启动。Windows 发布构建会在普通权限下通过 UAC 请求管理员权限。已有管理员权限时，直接进入主界面。
+
 ## 配置迁移
 
 MXU 使用 `config/mxu-MaaRoco.json`。安装脚本或客户端首次启动检测到旧 MFA 配置时，会先将原文件逐字节备份到 `config/backups/mfa-to-mxu-<hash>/`，随后转换任务参数、勾选状态、队列顺序、资源选择、窗口信息、单任务和自定义标签页。
@@ -40,7 +42,7 @@ python tools/validate_native_package.py build/mxu-preview
 目录布局：
 
 ```text
-MaaRoco.exe / MaaRoco.cmd
+MaaRoco.exe
 interface.json
 maafw/                   # 框架 DLL、插件和原生 Agent/Runner
 resource/ / tasks/ / locales/

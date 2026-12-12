@@ -199,9 +199,38 @@
         "rate_limit": 500,
         "timeout": 120000,
         "next": [
+            "LaunchGameDismissWeeklyNotice",
+            "LaunchGameDismissActivityNotice",
+            "LaunchGameDismissMonthlyCard",
             "LaunchGameWorldHudVisible",
             "LaunchGameEnterWorldButton"
         ]
+    },
+    "LaunchGameWeeklyNoticeTitle": {
+        "recognition": "TemplateMatch",
+        "template": "game_weekly_notice_title.png",
+        "roi": [0, 150, 0, 80],
+        "threshold": 0.88,
+        "order_by": "Score"
+    },
+    "LaunchGameDismissWeeklyNotice": {
+        "recognition": "And",
+        "all_of": [
+            "LaunchGameWeeklyNoticeTitle",
+            {
+                "recognition": "TemplateMatch",
+                "template": "game_weekly_notice_close.png",
+                "roi": "LaunchGameWeeklyNoticeTitle",
+                "roi_offset": [340, -18, -40, 36],
+                "threshold": 0.86,
+                "order_by": "Score"
+            }
+        ],
+        "box_index": 1,
+        "action": "Click",
+        "target_offset": [15, 14, -30, -28],
+        "post_delay": 500,
+        "next": ["LaunchGameEnterWorldStart"]
     },
     "LaunchGameEnterWorldButton": {
         "recognition": "TemplateMatch",
@@ -220,6 +249,53 @@
         "rate_limit": 500,
         "timeout": 120000,
         "next": [
+            "LaunchGameDismissWeeklyNotice",
+            "LaunchGameDismissActivityNotice",
+            "LaunchGameDismissMonthlyCard",
+            "LaunchGameWorldHudVisible",
+            "LaunchGameEnterWorldButton"
+        ]
+    },
+    "LaunchGameActivityNoticeButton": {
+        "recognition": "TemplateMatch",
+        "template": "game_activity_notice_button.png",
+        "roi": [0, 560, 0, 95],
+        "threshold": 0.88,
+        "order_by": "Score"
+    },
+    "LaunchGameDismissActivityNotice": {
+        "recognition": "And",
+        "all_of": [
+            "LaunchGameActivityNoticeButton",
+            {
+                "recognition": "TemplateMatch",
+                "template": "game_activity_notice_close.png",
+                "roi": "LaunchGameActivityNoticeButton",
+                "roi_offset": [344, -500, 45, 37],
+                "threshold": 0.86,
+                "order_by": "Score"
+            }
+        ],
+        "box_index": 1,
+        "action": "Click",
+        "target_offset": [12, 11, -24, -22],
+        "post_delay": 500,
+        "next": ["LaunchGameEnterWorldStart"]
+    },
+    "LaunchGameDismissMonthlyCard": {
+        "recognition": "TemplateMatch",
+        "template": "game_monthly_card_title.png",
+        "roi": [0, 185, 0, 145],
+        "threshold": 0.88,
+        "method": 5,
+        "action": "Click",
+        "target_offset": [0, -108, 0, -30],
+        "post_delay": 900,
+        "rate_limit": 500,
+        "timeout": 120000,
+        "next": [
+            "LaunchGameDismissActivityNotice",
+            "LaunchGameDismissMonthlyCard",
             "LaunchGameWorldHudVisible",
             "LaunchGameEnterWorldButton"
         ]
@@ -247,10 +323,12 @@
             "LaunchGameWorldMenu"
         ],
         "action": "DoNothing",
-        "post_delay": 650,
+        "post_delay": 1600,
         "rate_limit": 500,
         "timeout": 120000,
         "next": [
+            "LaunchGameDismissActivityNotice",
+            "LaunchGameDismissMonthlyCard",
             "LaunchGameWorldReady",
             "LaunchGameEnterWorldStart"
         ]
